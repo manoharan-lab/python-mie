@@ -20,7 +20,41 @@ Benchmarks for Mie calculations and special function evaluations
 """
 import numpy as np
 
-from pymie import mie
+from pymie import mie, mie_specfuncs
+
+
+class SpecialFunctions:
+    """Benchmarks for the special functions used in Mie calculations, applied
+    to non-vectorized cases.
+
+    """
+    # use the same size parameters as in MieCalculations (below)
+    params = [0.1, 1.0, 10.0, 100.0, 1000.0,
+              0.1 + 0.001j, 10.0 + 0.1j, 1000.0 + 10.0j]
+    param_names = ["x"]
+
+    def setup(self, x):
+        self.nstop = mie._nstop(x)
+
+    def time_riccati_psi_xi(self, x):
+        mie_specfuncs.riccati_psi_xi(x, self.nstop)
+
+
+class VectorizedSpecialFunctions:
+    """As above, but for special functions evaluated over many size parameters.
+
+    """
+    params = [1, 10, 100, 1000]
+    param_names = ["n_sizes"]
+
+    def setup(self, n_sizes):
+        # size parameters have shape (n_sizes, 1), with nstop set by the
+        # largest x
+        self.x = np.linspace(7.0, 13.0, n_sizes)[:, np.newaxis]
+        self.nstop = mie._nstop(self.x.max())
+
+    def time_riccati_psi_xi(self, n_sizes):
+        mie_specfuncs.riccati_psi_xi(self.x, self.nstop)
 
 
 class MieCalculations:
@@ -50,6 +84,7 @@ class MieCalculations:
             self.kd = self.x[-1]
         else:
             self.kd = None
+        self.nstop = mie._nstop(self.x.max())
 
     def time_calc_cross_sections(self, m, x):
         mie.calc_cross_sections(self.m, self.x)
@@ -71,6 +106,10 @@ class MieCalculations:
         mie.calc_ang_scat(self.m, self.x, self.thetas, phis=self.phis,
                           kd=self.kd)
 
+    def time_scatcoeffs(self, m, x):
+        mie._scatcoeffs(self.m, self.x, self.nstop)
+
+
 class VectorizedMieCalculations:
     """As above, but benchmarks results for functions that are vectorized over
     m and x.
@@ -88,6 +127,7 @@ class VectorizedMieCalculations:
         # 1-micrometer-diameter particles at 500 nm incident wavelength
         self.x = np.linspace(7.0, 13.0, n_sizes)[:, np.newaxis]
         self.thetas = np.linspace(0, np.pi, 100)
+        self.nstop = mie._nstop(self.x.max())
 
     def time_calc_cross_sections(self, n_sizes):
         mie.calc_cross_sections(self.m, self.x)
@@ -97,3 +137,44 @@ class VectorizedMieCalculations:
 
     def peakmem_calc_ang_scat(self, n_sizes):
         mie.calc_ang_scat(self.m, self.x, self.thetas)
+
+    def time_scatcoeffs(self, n_sizes):
+        mie._scatcoeffs(self.m, self.x, self.nstop)
+
+
+class HologramCalculations:
+    """Benchmarks for angular calculations over a large number of scattering
+    angles, as might be used in calculating a hologram. In that case, each
+    angle would correspond to a pixel. We time the full set of pixels and a
+    random subset.
+
+    """
+    # x = 6.3 and 25 correspond to polystyrene spheres of radius 0.5 and 2
+    # micrometer in water at 660 nm
+    params = [[6.3, 25.0], [1.0, 0.1]]
+    param_names = ["x", "fraction_of_pixels"]
+
+    def setup(self, x, fraction):
+        # 256 x 256 detector with 0.1-um pixels (in the object plane) and a
+        # sphere 15 um above the focal plane, centered on the detector, giving
+        # scattering angles from about 0 to 50 degrees
+        npix = 256
+        coords = (np.arange(npix) - npix/2 + 0.5) * 0.1
+        X, Y = np.meshgrid(coords, coords)
+        thetas = np.arctan2(np.hypot(X, Y), 15.0)
+        if fraction < 1:
+            # random subset of pixels; flattened and unsorted, as in HoloPy
+            rng = np.random.default_rng(0)
+            thetas = rng.choice(thetas.ravel(), size=int(fraction*thetas.size),
+                                replace=False)
+        self.thetas = thetas
+        self.m = np.array([1.59/1.33])
+        self.x = np.array([x])
+        self.nstop = mie._nstop(x)
+
+    def time_amplitude_scattering_matrix(self, x, fraction):
+        mie.amplitude_scattering_matrix(self.m, self.x, self.thetas)
+
+    def time_pis_and_taus(self, x, fraction):
+        mie._pis_and_taus(self.nstop, self.thetas)
+

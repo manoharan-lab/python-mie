@@ -133,7 +133,6 @@ sphere," Applied Optics 42, 1710-1720 (2003).
 """
 import numpy as np
 from scipy.special import spherical_jn, spherical_yn
-from scipy.special import legendre_p_all
 
 from . import Quantity, index_ratio, mie_specfuncs
 from . import size_parameter, ureg
@@ -246,24 +245,38 @@ def calc_ang_scat_RG(m, x, angles):
     return np.stack([ipar, iperp], axis=-1)
 
 
-def calc_cross_sections(m, x, eps1 = DEFAULT_EPS1,
-                        eps2 = DEFAULT_EPS2):
-    """
-    Calculate dimensionless scattering, absorption, and extinction cross
-    sections, and asymmetry parameter for spherically symmetric scatterers.
+def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
+                        eps2=DEFAULT_EPS2):
+    """Calculate dimensionless scattering, extinction, absorption, and
+    backscattering cross sections, and asymmetry parameter for spherically
+    symmetric scatterers.
 
     Parameters
     ----------
-    m : array-like
-        complex relative refractive index
-    x : array-like
-        size parameter
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index (particle index divided by medium
+        index) of each layer, innermost first.  Use a last axis of length 1
+        for a homogeneous sphere.
+    x : array-like, shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost first,
+        where k is the wavenumber in the medium.  Leading axes (for example,
+        wavelength or particle size) are vectorized over.
+    nstop : int, optional
+        maximum order of the scattering coefficients to be calculated en route
+        to the cross sections.  If not specified, calculated from the largest
+        size parameter.
+    eps1, eps2 : float, optional
+        tolerances for the Lentz continued fraction used to calculate the
+        logarithmic derivative D_n (see mie_specfuncs.lentz_dn1()).  The
+        defaults are appropriate for nearly all uses.
 
     Returns
     -------
-    cross_sections : tuple (5)
-        Dimensionless scattering, absorption, extinction, and backscattering
-        cross sections, and <cos theta> (asymmetry parameter g)
+    cscat, cext, cabs, cback, g : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, absorption, and backscattering
+        cross sections (k^2 times the dimensional cross sections), and the
+        asymmetry parameter g = <cos theta>.  Each has the shape of the
+        leading axes of m and x.
 
     Notes
     -----
@@ -271,24 +284,50 @@ def calc_cross_sections(m, x, eps1 = DEFAULT_EPS1,
     cross-sections by 1/k^2, where k is the wavevector in *media*. The
     asymmetry parameter is dimensionless and needs no scaling.
 
+    The absorption cross section is determined from conservation of energy:
+        cabs = cext - cscat
+
     The backscattering cross-section is 1/(4*pi) times the radar backscattering
     cross-section; that is, it corresponds to the differential scattering
-    cross-section in the backscattering direction.  See B&H 4.6.
+    cross-section in the backscattering direction.  See B&H sec. 4.6.
+
+    This function uses the sums calculated in _cross_sections().  Note that
+    the scattering and extinction sums omit a prefactor of 2*pi/k^2 (B&H eqs.
+    4.61 and 4.62), whereas the backscattering sum (equation at top of p. 122),
+
+        |sum (2n+1)(-1)^n (a_n - b_n)|^2 = |sum_back|^2
+
+    omits a prefactor of pi/k^2.  This can be seen from taking Q_back (same
+    equation) and multiplying by pi a^2 to get the radar cross section:
+
+        C_radar = 1/(ka)^2  pi a^2  |sum_back|^2 = pi/k^2 |sum_back|^2
+
+    The backscattering cross-section is then the radar cross-section divided by
+    4 pi, so that it gives the differential cross section. _cross_sections()
+    includes this factor of 1/(4 pi) in the sum it returns, so that sum also
+    omits a prefactor of pi/k^2.
 
     The radiation pressure cross section C_pr is given by
-    C_pr = C_ext - <cos theta> C_sca.
+        C_pr = C_ext - <cos theta> C_sca.
 
     The radiation pressure force on a sphere is
 
-    F = (n_med I_0 C_pr) / c
+        F = (n_med I_0 C_pr) / c
 
     where I_0 is the incident intensity.  See van de Hulst, p. 14.
-    """
-    lmax = _nstop(x.max())
-    albl = _scatcoeffs(m, x, lmax, eps1=eps1, eps2=eps2)
 
-    cscat, cext, cback =  tuple(c*2*np.pi for c in
-                                _cross_sections(albl[0], albl[1]))
+    """
+    if nstop is None:
+        nstop = _nstop(x.max())
+    albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
+
+    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1])
+    # convert sums from _cross_sections() to dimensionless cross sections
+    # (k^2 times the dimensional cross sections).  See docstring for why we use
+    # pi for the backscattering cross section and 2 pi for the others.
+    cscat = 2*np.pi * cscat_sum
+    cext = 2*np.pi * cext_sum
+    cback = np.pi * cback_sum
 
     cabs = cext - cscat # conservation of energy
 
@@ -302,44 +341,83 @@ def calc_cross_sections(m, x, eps1 = DEFAULT_EPS1,
 
 
 def calc_efficiencies(m, x):
+    """Calculate scattering, extinction, and backscattering efficiencies of
+    spherically symmetric scatterers.
+
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index of each layer, innermost first (see
+        calc_cross_sections())
+    x : array-like, shape (..., num_layers)
+        size parameter of each layer, innermost first (see
+        calc_cross_sections())
+
+    Returns
+    -------
+    qscat, qext, qback : ndarray, each with shape (...)
+        scattering, extinction, and backscattering efficiencies, each with the
+        shape of the leading axes of m and x
+
+    Notes
+    -----
+    Efficiencies are cross sections divided by the geometric cross section
+    pi a^2 of the particle, where a is the outer radius.  Here, the
+    dimensionless cross sections from calc_cross_sections() are divided by
+    pi x^2, where x is the size parameter of the outer layer.
+
+    The backscattering efficiency is 1/(4*pi) times the radar backscattering
+    efficiency (B&H p. 122); that is, it corresponds to the differential
+    scattering cross section in the backscattering direction divided by the
+    geometric cross section.
+
+    This function is intended for particles in non-absorbing media (real x).
+    For absorbing media, use the functions for absorbing media instead. It is
+    possible to pass a complex x to this function, and the function will divide
+    the cross-sections from calc_cross_sections() by pi |x|^2, but the results
+    are not physical efficiencies.
+
     """
-    Scattering, extinction, backscattering efficiencies
+    cscat, cext, _, cback, _ = calc_cross_sections(m, x)
 
-    Note that the backscattering efficiency is 1/(4*pi) times the radar
-    backscattering efficiency; that is, it corresponds to the differential
-    scattering cross-section in the backscattering direction, divided by the
-    geometrical cross-section
-    """
-    nstop = _nstop(x.max())
-    coeffs = _scatcoeffs(m, x, nstop)
-
-    cscat, cext, cback = _cross_sections(coeffs[0], coeffs[1])
-
-    # for multilayer spheres, scale by the size parameter corresponding to
-    # outermost radius
-    x_outer = x.max(axis=-1)
-    qscat = cscat * 2./np.abs(x_outer)**2
-    qext = cext * 2./np.abs(x_outer)**2
-    qback = cback * 1./np.abs(x_outer)**2
-
-    # in order: scattering, extinction and backscattering efficiency
-    return qscat, qext, qback
+    # efficiency = dimensionless cross section / dimensionless geometric
+    # cross section (pi x^2), using the size parameter of the outer layer
+    geometric = np.pi * np.abs(x.max(axis=-1))**2
+    return cscat/geometric, cext/geometric, cback/geometric
 
 
 def calc_g(m, x, nstop=None):
-    """
-    Asymmetry parameter
-    """
-    if nstop is None:
-        nstop = _nstop(x.max())
-    coeffs = _scatcoeffs(m, x, nstop)
+    """Calculate the asymmetry parameter g = <cos theta> of spherically
+    symmetric scatterers.
 
-    # for multilayer particle, need to scale by the x of the outermost layer
-    outer_x = x.max(axis=-1)
-    cscat = _cross_sections(coeffs[0], coeffs[1])[0] * 2./outer_x**2
-    g = ((4./(outer_x**2 * cscat))
-         * _asymmetry_parameter(coeffs[0], coeffs[1]))
-    return g
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index of each layer, innermost first (see
+        calc_cross_sections())
+    x : array-like, shape (..., num_layers)
+        size parameter of each layer, innermost first (see
+        calc_cross_sections())
+    nstop : int, optional
+        maximum order of the scattering coefficients.  If not specified,
+        calculated from the largest size parameter.  Specifying it is useful
+        when results for different sizes must be calculated to the same order.
+
+    Returns
+    -------
+    g : ndarray with shape (...)
+        asymmetry parameter, with the shape of the leading axes of m and x
+
+    Notes
+    -----
+    g is the average of the cosine of the scattering angle, weighted by the
+    single-particle differential scattering cross section (B&H sec. 4.5). It
+    ranges from -1 (all light scattered backward) to 1 (all forward), and is 0
+    for any scattering pattern that is symmetric around 90 degrees. This
+    function returns the value calculated by calc_cross_sections().
+
+    """
+    return calc_cross_sections(m, x, nstop=nstop)[4]
 
 
 def calc_integrated_cross_section(m, x, thetas):
@@ -506,148 +584,199 @@ def calc_reflectance(radius, n_medium, n_particle, wavelen,
 # Mie functions used internally
 
 def _pis_and_taus(nstop, thetas):
-    '''
-    Calculate pi and tau angular functions at an array of theta out to order n
+    """Calculate angular functions pi_n and tau_n for n = 1, ..., nstop at an
+    array of scattering angles by upward recurrence.
+
+    From B&H eq. 4.47, the recurrence for pi_n is
+
+        pi_n = (2*n - 1)/(n - 1) mu pi_{n-1} - n/(n - 1) pi_{n-2}
+
+    starting from pi_0 = 0 and pi_1 = 1, where mu = cos(theta), and
+
+        tau_n = n mu pi_n - (n + 1) pi_{n-1}
 
     Parameters
     ----------
-    nstop : float
+    nstop : int
         maximum order
     thetas : ndarray or float
-        scattering angles.  Must be specified in radians.
+        scattering angles, in radians
 
     Returns
     -------
-    pis, taus (order 1 to n): ndarray
-        angular functions, each has shape (..., num_thetas, nstop)
+    pis, taus : ndarray
+        angular functions, each with shape [shape of thetas] + (nstop,)
 
     Notes
     -----
-    Pure python version of mieangfuncs.pisandtaus in holopy.  See B/H eqn 4.46,
-    Wiscombe eqns 3-4.
-    '''
-    # make n a float if it's not already by taking the maximum value given
-    nstop = np.max(nstop)
+    Upward recurrence should be stable. Bohren and Huffman say that the angular
+    functions "appear to pose no particular computational problems--at least no
+    one has complained about them in print" (p. 94).
+
+    This function used to use scipy's `legendre_p_all()` with `diff_n=1` to
+    calculate the pi_n. But the recurrence relations are around 5x faster (even
+    though they are not vectorized over order), possibly because
+    `legendre_p_all()` is a general-purpose method that doesn't optimize for
+    Mie calculations, as we do here.
+
+    """
+    # nstop may be passed as an array; use its largest value, as an integer
+    nstop = int(np.max(nstop))
 
     # make theta an array if it's not already
     thetas = np.atleast_1d(thetas)
+    mu = np.cos(thetas)
 
-    # flatten to make calculations easier
-    mu = np.cos(thetas.ravel())
+    # put the order axis first, so that pis[n] (all angles for one order) is
+    # contiguous in memory and each step writes a contiguous block. We move the
+    # order axis to the last axis at the end.
+    pis = np.empty((nstop + 1,) + thetas.shape)
+    pis[0] = 0.0
+    pis[1] = 1.0
+    for n in range(2, nstop + 1):
+        pis[n] = ((2*n - 1) * mu * pis[n-1] - n*pis[n-2]) / (n-1)
 
-    # returns P_n and derivatives up to degree n for all values in mu array.
-    # legendre0 has shape (2, nmax, num_thetas), where legendre0[0,:,:] is P_n
-    # and legendre0[1,:,:] is the derivative.
-    legendre0 = legendre_p_all(nstop, mu, diff_n=1)
+    # Now calculate tau_n. We set up an array of orders n = 1, ..., nstop. pis
+    # has shape (nstop+1,) + thetas.shape, so n needs shape (nstop, 1, 1, ...),
+    # with one trailing axis of length 1 per axis of thetas, to broadcast along
+    # the order axis
+    n = np.arange(1, nstop+1).reshape((-1,) + (1,)*thetas.ndim)
+    taus = n * mu * pis[1:] - (n + 1) * pis[:-1]
 
-    # Perform calculations on pis to get taus. We swap axes so that the order
-    # axis is last; resulting shape is (num_thetas, nstop+1)
-    pis = np.swapaxes(legendre0[1, 0:nstop+1, :], 0, 1)
-    pishift = _shift_and_pad(pis)
-    n = np.arange(nstop+1)
-    # add order axis to mu; resulting shape is (num_thetas, 1)
-    mu = mu[..., np.newaxis]
-    taus = (n * pis * mu) - (n+1) * pishift
-
-    # reshape to match thetas original shape
-    ang_shape = thetas.shape + (nstop+1,)
-    pis = np.reshape(pis, ang_shape)
-    taus = np.reshape(taus, ang_shape)
-    return pis[..., 1:nstop+1], taus[..., 1:nstop+1]
+    # move order axis to the end
+    return np.moveaxis(pis[1:], 0, -1), np.moveaxis(taus, 0, -1)
 
 
-def _scatcoeffs(m, x, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    # test for multilayer particle
-    if m.shape[-1] > 1:
-        return _scatcoeffs_multi(m, x)
-
-    # Scattering coefficients for single-layer particles.
-    # see B/H eqn 4.88
-    # implement criterion used by BHMIE plus a couple more orders to be safe
-    # nmx = np.array([nstop, np.round(np.absolute(m*x))]).max() + 20
-    # Dnmx = mie_specfuncs.log_der_1(m*x, nmx, nstop)
-    # above replaced with Lentz algorithm
-    z = m * x
-    z = z[..., 0]       # remove unneeded layer axis
-    Dnmx = mie_specfuncs.dn_1_down(z, nstop + 1, nstop,
-                                   mie_specfuncs.lentz_dn1(z, nstop + 1,
-                                                           eps1, eps2))
-
-    n = np.arange(nstop+1)
-    psi, xi = mie_specfuncs.riccati_psi_xi(x, nstop)
-
-    psishift = _shift_and_pad(psi)
-    xishift = _shift_and_pad(xi)
-    an = ( (Dnmx/m + n/x)*psi - psishift ) / ( (Dnmx/m + n/x)*xi - xishift )
-    bn = ( (Dnmx*m + n/x)*psi - psishift ) / ( (Dnmx*m + n/x)*xi - xishift )
-
-    # coefficient array has shape (2, ..., nstop)
-    return np.array([an[..., 1:nstop+1], bn[..., 1:nstop+1]])
-
-
-def _scatcoeffs_multi(marray, xarray, nstop=None, eps1 = 1e-3, eps2 = 1e-16):
-    '''Calculate scattered field expansion coefficients (in the Mie formalism)
-    for a particle with an arbitrary number of spherically symmetric layers
-    with different refractive indices.
+def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
+    """Calculate scattering coefficients a_n and b_n for n = 1, ..., nstop for
+    a homogeneous or multilayer sphere.
 
     Parameters
     ----------
-    marray : array_like, complex128
-        array of layer indexes, innermost first.  Must be specified as at least
-        a 2D array, with the last axis corresponding to the layer indexes.
-    xarray : array_like, real
-        array of layer size parameters (k * outer radius of layer), innermost
-        first.  Must be specified as at least a 2D array, with the last axis
-        corresponding to the layers.
-    nstop : int
-        maximum order.  If not specified, uses largest value of x to determine
+    m : ndarray, shape (..., num_layers)
+        relative index of each layer, innermost first
+    x : ndarray, shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost first
+    nstop : int, optional
+        maximum order.  If not specified, calculated from the largest x
     eps1 : float, optional
-        underflow criterion for Lentz continued fraction for Dn1
+        underflow criterion for Lentz continued fraction for D_n^1
     eps2 : float, optional
-        convergence criterion for Lentz continued fraction for Dn1
+        convergence criterion for Lentz continued fraction for D_n^1
 
     Returns
     -------
-    scat_coeffs : ndarray (complex)
-        Scattering coefficients
+    ndarray (complex), shape (2, ..., nstop)
+        a_n and b_n for n = 1, ..., nstop
 
-    '''
-    # ensure correct data types and shapes
-    marray = marray.astype(complex)
-    xarray = xarray.astype(complex)
+    Notes
+    -----
+    We use the formulation of Yang [1]_, in which a_n and b_n are determined by
+    functions H_n^a and H_n^b in the outer layer of a multilayer sphere (Yang
+    eqs. 14 and 15).  For a homogeneous sphere, H_n^a = H_n^b = D_n(mx) (Yang
+    eqs. 12a and 13a; note that for a homogeneous sphere, l=1 and there are no
+    larger values of l), and Yang eqs. 14 and 15 reduce to B&H eq. 4.88.  For a
+    multilayer sphere, `_multilayer_h()` calculates H_n^a and H_n^b in the
+    outer layer using the recurrence over layers discussed by Yang.
 
-    # sanity check: marray and xarray must be same size
-    if marray.size != xarray.size:
-        raise ValueError("Arrays of layer indices and size parameters must "
-                         "have the same dimensions")
+    References
+    ----------
+    [1] W. Yang, "Improved recursive algorithm for light scattering by a
+    multilayered sphere," Applied Optics 42(9), 1710-1720 (2003).
 
-    # need number of layers L
-    nlayers = marray.shape[-1]
-
+    """
     # calculate nstop based on largest radius
     if nstop is None:
-        nstop = _nstop(xarray.max())
+        nstop = _nstop(x.max())
 
-    # initialize H_n^a and H_n^b in the core, see eqns. 12a and 13a
-    intl = mie_specfuncs.log_der_13(marray[..., 0] * xarray[..., 0],
-                                    nstop, eps1, eps2)[0]
-    hans = intl
-    hbns = intl
+    if m.shape[-1] == 1:
+        # homogeneous sphere: H_n^a = H_n^b = D_n(mx)
+        z = (m * x)[..., 0]     # remove unneeded layer axis
+        ha = mie_specfuncs.dn_1_down(z, nstop + 1, nstop,
+                                     mie_specfuncs.lentz_dn1(z, nstop + 1,
+                                                             eps1, eps2))
+        hb = ha
+    else:
+        if m.size != x.size:
+            raise ValueError("Arrays of layer indices and size parameters "
+                             "must have the same dimensions")
+        m = m.astype(complex)
+        x = x.astype(complex)
+        ha, hb = _multilayer_h(m, x, nstop, eps1, eps2)
+
+    # index and size parameter of the outer layer, keeping the layer axis for
+    # broadcasting against the order axis
+    m_outer = m[..., -1:]
+    x_outer = x[..., -1:]
+    psi, xi = mie_specfuncs.riccati_psi_xi(x_outer, nstop)
+
+    # Yang eqs. 14 and 15 (B&H eq. 4.88) for orders n = 1, ..., nstop, with
+    # psi and xi also needed at n-1
+    n_over_x = np.arange(1, nstop + 1) / x_outer
+    psi_n, psi_nm1 = psi[..., 1:], psi[..., :-1]
+    xi_n, xi_nm1 = xi[..., 1:], xi[..., :-1]
+    fa = ha[..., 1:]/m_outer + n_over_x
+    fb = hb[..., 1:]*m_outer + n_over_x
+
+    # coefficient array has shape (2, ..., nstop)
+    return np.array([(fa*psi_n - psi_nm1) / (fa*xi_n - xi_nm1),
+                     (fb*psi_n - psi_nm1) / (fb*xi_n - xi_nm1)])
+
+
+def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
+    """Calculate the functions H_n^a and H_n^b in the outer layer of a
+    multilayer sphere, by recurrence over layers (Yang [1]_ eqs. 24 and 25).
+
+    Parameters
+    ----------
+    marray : ndarray (complex), shape (..., num_layers)
+        relative index of each layer, innermost first
+    xarray : ndarray (complex), shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost first
+    nstop : int
+        maximum order
+    eps1 : float, optional
+        underflow criterion for Lentz continued fraction for D_n^1
+    eps2 : float, optional
+        convergence criterion for Lentz continued fraction for D_n^1
+
+    Returns
+    -------
+    hans, hbns : ndarray (complex), each with shape (..., nstop+1)
+        H_n^a and H_n^b in the outer layer for n = 0, ..., nstop
+
+    References
+    ----------
+    [1] W. Yang, "Improved recursive algorithm for light scattering by a
+    multilayered sphere," Applied Optics 42(9), 1710-1720 (2003).
+
+    """
+    nlayers = marray.shape[-1]
 
     # m_l x_{l-1}
     z1 = marray[..., 1:] * xarray[..., :-1]
-    # # m_l x_l
+    # m_l x_l
     z2 = marray[..., 1:] * xarray[..., 1:]
 
-    # pre-calculate logarithmic derivatives for all layers
-    # log_der_13 returns 2-tuple, each element w/ shape (..., nlayers-1, nstop)
-    derz1s = mie_specfuncs.log_der_13(z1, nstop, eps1, eps2)
-    derz2s = mie_specfuncs.log_der_13(z2, nstop, eps1, eps2)
+    # Calculate logarithmic derivatives for the core and for z1 and z2 in one
+    # call to share the loops over order.  Each element of the result has shape
+    # (..., 2*nlayers - 1, nstop+1)
+    z_all = np.concatenate([marray[..., :1] * xarray[..., :1], z1, z2],
+                           axis=-1)
+    d1_all, d3_all = mie_specfuncs.log_der_13(z_all, nstop, eps1, eps2)
+
+    # initialize H_n^a and H_n^b in the core (see eqs. 12a and 13a)
+    # atleast_2d gives a leading axis of length 1 to unvectorized inputs, so
+    # that output shapes match those of _scatcoeffs() for homogeneous spheres
+    hans = np.atleast_2d(d1_all[..., 0, :])
+    hbns = hans
+    # derivatives for z1 and z2, each with shape (..., nlayers-1, nstop+1)
+    derz1s = (d1_all[..., 1:nlayers, :], d3_all[..., 1:nlayers, :])
+    derz2s = (d1_all[..., nlayers:, :], d3_all[..., nlayers:, :])
 
     # pre-calculate ratio Q_n^l for all layers
-    # Qratio returns array with shape (..., nlayers-1, nstop)
-    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, dns1 = derz1s,
-                                   dns2 = derz2s, eps1 = eps1, eps2 = eps2)
+    # Qratio returns array with shape (..., nlayers-1, nstop+1)
+    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, dns1 = derz1s, dns2 = derz2s)
 
     # lay is l-1 (index on layers used by Yang)
     for lay in np.arange(1, nlayers):
@@ -676,42 +805,34 @@ def _scatcoeffs_multi(marray, xarray, nstop=None, eps1 = 1e-3, eps2 = 1e-16):
         hbns = (Gt2*dz2s0 - Qnl*Gt1*dz2s1) / (Gt2 - Qnl*Gt1)
         # repeat for next layer
 
-    # Relate H^a and H^b in the outer layer to the Mie scat coeffs
-    # see Yang eqns 14 and 15
-    #
-    # n = 0 to nstop
-    # (below we vectorize over the leading dimensions of x; we calculate the
-    # max x over layers for each value specified in leading dims)
-    xmax = xarray.max(axis=-1)
-    psiandxi = mie_specfuncs.riccati_psi_xi(xmax[..., np.newaxis], nstop)
-
-    n = np.arange(nstop+1)
-    psi = psiandxi[0]
-    xi = psiandxi[1]
-    # this doesn't bother to calculate psi/xi_{-1} correctly,
-    # but OK since we're throwing out a_0, b_0 where it appears
-    psishift = _shift_and_pad(psi)
-    xishift = _shift_and_pad(xi)
-    mlast = marray[..., nlayers-1][..., np.newaxis]
-    xlast = xarray[..., nlayers-1][..., np.newaxis]
-    an = (((hans/mlast + n/xlast)*psi - psishift)
-          / ((hans/mlast + n/xlast)*xi - xishift))
-    bn = (((hbns*mlast + n/xlast)*psi- psishift)
-          / ((hbns*mlast + n/xlast)*xi - xishift))
-
-    # output begins at n=1
-    return np.array([an[..., 1:nstop+1], bn[..., 1:nstop+1]])
+    return hans, hbns
 
 
-def _internal_coeffs(m, x, n_max, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    '''
-    Calculate internal Mie coefficients c_n and d_n given
-    relative index, size parameter, and maximum order of expansion.
+# can delete once references to _scatcoeffs_multi() in structcol are changed to
+# _scatcoeffs()
+def _scatcoeffs_multi(marray, xarray, nstop=None, eps1=DEFAULT_EPS1,
+                      eps2=DEFAULT_EPS2):
+    """Deprecated: use `_scatcoeffs()`, which handles multilayer spheres."""
+    return _scatcoeffs(marray, xarray, nstop, eps1, eps2)
 
-    Follow Bohren & Huffman's convention. Note that van de Hulst and Kerker
-    have different conventions (labeling of c_n and d_n and factors of m)
-    for their internal coefficients.
-    '''
+
+def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
+    """Calculate internal Mie coefficients c_n and d_n given relative index,
+    size parameter, and maximum order of expansion.
+
+    The coefficients are given in Bohren & Huffman eq. 4.52, and we follow
+    their convention. Note that van de Hulst and Kerker have different
+    conventions (labeling of c_n and d_n and factors of m) for their internal
+    coefficients. We calculate c_n and d_n in terms of logarithmic derivatives
+    and the ratio psi_n(x)/psi_n(mx), following Mackowski, Altenkirch, Menguc,
+    Applied Optics (1990).
+
+    These coefficients are used to calculate absorption from the internal
+    fields (`_cross_sections_complex_medium_fu()`,
+    `diff_abs_intensity_complex_medium()`), which is needed only for particles
+    in an absorbing medium.
+
+    """
     if x.shape[-1] > 1:
         raise ValueError("Internal Mie coefficients cannot yet be calculated "
                          "for layered sphere")
@@ -720,11 +841,12 @@ def _internal_coeffs(m, x, n_max, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
     x = x.astype(complex)
     z = m * x
 
-    ratio = mie_specfuncs.R_psi(x, z, n_max, eps1, eps2)
-    D1x, D3x = mie_specfuncs.log_der_13(x, n_max, eps1, eps2)
-    D1mx = mie_specfuncs.dn_1_down(z, n_max + 1, n_max,
-                                   mie_specfuncs.lentz_dn1(z, n_max + 1,
-                                                           eps1, eps2))
+    # logarithmic derivatives at x and mx in one call, which shares the loops
+    # over order (D_n^3 at mx is calculated but not used)
+    D1, D3 = mie_specfuncs.log_der_13(np.stack([x, z]), n_max, eps1, eps2)
+    D1x, D3x, D1mx = D1[0], D3[0], D1[1]
+    ratio = mie_specfuncs.R_psi(x, z, n_max, D1x, D1mx)
+
     cl = (m[..., np.newaxis] * ratio * (D3x - D1x)
           / (D3x - m[..., np.newaxis] * D1mx))
     dl = (m[..., np.newaxis] * ratio * (D3x - D1x)
@@ -856,12 +978,17 @@ def _asymmetry_parameter(al, bl):
 
 def _cross_sections(al, bl):
     '''
-    Calculates scattering and extinction cross sections
+    Calculates scattering, extinction, and backscattering cross sections
     given arrays of Mie scattering coefficients al and bl.
 
     See Bohren & Huffman eqns. 4.61 and 4.62.
 
-    The output omits a scaling prefactor of 2 * pi / k^2 = lambda_media^2/2/pi.
+    The output omits a scaling prefactor of 2 * pi / k^2 = lambda_media^2/2/pi
+    for the scattering and extinction cross sections and a factor of pi/k^2 for
+    the backscattering cross section.  Note that the backscattering cross
+    section returned is the radar cross section in B&H divided by 4 pi, to get
+    values that correspond to the differential scattering cross-section in the
+    backscattering direction.
     '''
     lmax = al.shape[-1]
 
@@ -1725,17 +1852,30 @@ def vector_scattering_amplitude(m, x, thetas,
 
 
 def _amplitude_scattering_matrix(n_stop, prefactor, coeffs, thetas):
-    """Amplitude scattering matrix from Mie coefficients
+    """Amplitude scattering matrix from Mie coefficients (B&H eq. 4.74)
+
+    For fast vectorized calculations over thetas, this function uses
+    matrix-vector products (@ operator in numpy) instead of np.sum().
 
     """
     pis, taus = _pis_and_taus(n_stop, thetas)
+    a = prefactor * coeffs[0]
+    b = prefactor * coeffs[1]
 
-    # For broadcasting over theta, set shape to (..., 1, order)
-    coeffs = coeffs[..., np.newaxis, :]
+    def sum_over_order(funcs, c):
+        # sum over n of (funcs_n c_n), calculated as a matrix-vector product.
+        # funcs (pi_n or tau_n) is real, so we multiply it by the real and
+        # imaginary parts of c separately, which avoids creating a complex
+        # copy of funcs.  Adding an axis to c makes it a column vector; the
+        # leading axes of c broadcast against the leading axes of funcs, so
+        # the result has the same shape as
+        # np.sum(funcs * c[..., np.newaxis, :], axis=-1)
+        c = c[..., np.newaxis]
+        return (funcs @ c.real)[..., 0] + 1j*(funcs @ c.imag)[..., 0]
 
-    # result should have shape (..., num_thetas)
-    S1 = np.sum(prefactor*(coeffs[0]*pis + coeffs[1]*taus), axis=-1)
-    S2 = np.sum(prefactor*(coeffs[0]*taus + coeffs[1]*pis), axis=-1)
+    # Follows B&H eq. 4.74. Result should have shape (..., num_thetas).
+    S1 = sum_over_order(pis, a) + sum_over_order(taus, b)
+    S2 = sum_over_order(taus, a) + sum_over_order(pis, b)
     return S2, S1
 
 
