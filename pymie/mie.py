@@ -1305,39 +1305,17 @@ def _scat_fields_complex_medium(m, x, thetas, kd, near_field=False):
 
 
 def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
-                        near_field=False,
                         incident_vector=None):
-    """
-    Calculates the differential scattered intensity for both absorbing and
+    """Calculates the differential scattered intensity for both absorbing and
     non-absorbing medium.
-    User can choose whether to include near fields.
 
-    When phis is None:
-       The solutions are given as a function of scattering angle theta.
-
-       The differential scattered intensity is computed by substituting the
-       scattered electric and magnetic fields into the radial component of the
-       Poynting vector:
-
-            I_par = Es_theta * conj(Hs_phi)
-            I_perp = Es_phi * conj(Hs_theta)
-
-        where conj() indicates the complex conjugate. The radial component of
-        the Poynting vector is then 1/2 * Re(I_par - I_perp).
-
-    When phis are provided:
-        The solutions are given as a function of scattering angle theta and
-        azimuthal angle phi.
-
-        The differential scattered intensity is computed by substituting the
-        scattered electric and magnetic fields into the z-component of the
-        Poynting vector:
-
-            I_x = Es_x * conj(Hs_x)
-            I_y = -Es_y * conj(Hs_y)
-
-        where conj() indicates the complex conjugate. The radial component of
-        the Poynting vector is then 1/2 * Re(I_x - I_y).
+    The intensity is calculated from the far-field form of the scattered field,
+    using the vector scattering amplitude (see vector_scattering_amplitude()).
+    When phis is None, the solutions are given as a function of scattering
+    angle theta, and the two components are parallel and perpendicular to the
+    scattering plane. When phis are provided, the solutions are given as a
+    function of theta and azimuthal angle phi, and the two components are along
+    x and y in the lab frame.
 
     Parameters
     ----------
@@ -1349,9 +1327,12 @@ def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
         Scattering angles.  Must be in radians.
     kd : float (default None)
         k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
-        distance away from the center of the particle. The standard far-field
-        solutions are obtained when distance >> radius in a non-absorbing
-        medium.  If kd is None, far-field solutions are used.
+        distance away from the center of the particle. If specified, the
+        intensity is multiplied by the attenuation factor exp(-2 Im(kd)), which
+        matters only in an absorbing medium. The near fields are neglected: the
+        intensity is calculated from the asymptotic form of the spherical
+        Hankel function in the far field (p. 94 of Bohren and Huffman), even at
+        the surface of the particle.
     phis : None or ndarray
         Azimuthal angles for which to calculate the diff scat intensity. If not
         provided, scattering calculations will be carried out in the
@@ -1359,20 +1340,6 @@ def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
         and perpendicular to scattering plane. If provided, scattering
         calculations will be carried out in the basis defined by basis vectors
         x and y in the lab frame, with z as the direction of propagation.
-    near_field : boolean
-        True to include the near-fields (default is False). Cannot be set to
-        True while using cartesian basis (phis provided) because near field
-        solutions are not implemented for cartesian coordinate system. Also
-        cannot be set to True if using an incident_vector that is not None
-        (unpolarized for scattering plane coordinate system). Often, the full
-        solutions that include the near fields aren't wanted, for example when
-        the total cross section calculation includes the structure factor, and
-        the combination of the angle-dependent differential cross section
-        multiplied by the structure factor gives very high cross sections at
-        the surface of the particle. When we want to neglect the effect of the
-        near fields and still integrate at the surface of the particle, we use
-        the asymptotic form of the spherical Hankel function in the far field
-        (p. 94 of Bohren and Huffman).
     incident_vector : None or tuple
         vector describing the incident electric field. It is multiplied by the
         amplitude scattering matrix to find the vector scattering amplitude. If
@@ -1395,7 +1362,7 @@ def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
 
     Returns
     -------
-    I components : array with shape (2, ..., num_thetas, [num_phis])
+    I components : array with shape (..., num_thetas, [num_phis], 2)
         The two orthogonal components of scattered intensity as a function of
         angle. If in cartesian coordinate system, each component is a function
         of theta and phi values. If in scattering plane coordinate system, each
@@ -1426,51 +1393,34 @@ def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
         if phis is not None:
             kd = kd[..., np.newaxis]
 
-    if near_field:
-        if kd is None:
-            raise ValueError("Near field calculation requires nondimensional "
-                             "distance kd to be specified")
-        if phis is None:
-            # calculate scattered fields in scattering plane coordinate system
-            Es_theta, Es_phi, Hs_theta, Hs_phi = _scat_fields_complex_medium(m,
-                                        x,thetas, kd, near_field=near_field)
-            # calculate intensity and multiply by |kd|^2 so that resulting
-            # values can be dimensionalized by multiplying by 1/|k|^2
-            I_1 = Es_theta * np.conj(Hs_phi) * np.abs(kd)**2  # I_par
-            I_2 = -Es_phi * np.conj(Hs_theta) * np.abs(kd)**2 # I_perp
-        else:
-            raise ValueError("Near fields have not been implemented for the "
-                             "Cartesian coordinate system. Set near_field "
-                             "to False to calculate scattered intensity")
+    # calculate vector scattering amplitude
+    vec_scat_amp_1, vec_scat_amp_2 = vector_scattering_amplitude(m, x,
+                                       thetas,
+                                       phis=phis,
+                                       incident_vector=incident_vector)
+
+    # calculate the intensities. We multiply by a factor that accounts for
+    # the dependence of the intensity on the distance away d from the
+    # scatterer, which is necessary when the medium is absorbing. The
+    # factor is derived from the multiplication of the exponential term
+    # (the asymptotic form at large d of the spherical Hankel equations,
+    # which account for near fields, see _scat_fields_complex_medium())
+    # with its conjugate, assuming that k can be complex. The form reduces
+    # down to 1/(kd)^2 when k is real, which is the factor usually used to
+    # get the final intensity in a non-absorbing medium (p. 113 of Bohren
+    # and Huffman).
+    if kd is not None:
+        # The factor is normally e^(-2 Im(kd))/|kd|^2, but we simplify it to
+        # e^(-2 Im(kd)) so that the resulting non-dimensional cross-sections
+        # can be dimensionalized by multiplying by 1/|k|^2 (just as with
+        # cross-sections returned by other functions). In a non-absorbing
+        # medium, the simplified factor is unity.
+        factor = np.exp(-2*kd.imag)
     else:
-        # calculate vector scattering amplitude
-        vec_scat_amp_1, vec_scat_amp_2 = vector_scattering_amplitude(m, x,
-                                           thetas,
-                                           phis=phis,
-                                           incident_vector=incident_vector)
+        factor = 1
 
-        # calculate the intensities. We multiply by a factor that accounts for
-        # the dependence of the intensity on the distance away d from the
-        # scatterer, which is necessary when the medium is absorbing. The
-        # factor is derived from the multiplication of the exponential term
-        # (the asymptotic form at large d of the spherical Hankel equations,
-        # which account for near fields, see _scat_fields_complex_medium())
-        # with its conjugate, assuming that k can be complex. The form reduces
-        # down to 1/(kd)^2 when k is real, which is the factor usually used to
-        # get the final intensity in a non-absorbing medium (p. 113 of Bohren
-        # and Huffman).
-        if kd is not None:
-            # The factor is normally e^(-2k_I)/|k|^2 but we simplify to
-            # e^(2k_I) so that the resulting non-dimensional cross-sections can
-            # be dimensionalized by multiplying by 1/|k|^2 (just as with
-            # cross-sections returned by other functions). For far-field, the
-            # simplified factor is unity
-            factor = np.exp(-2*kd.imag)
-        else:
-            factor = 1
-
-        I_1 = (np.abs(vec_scat_amp_1)**2)*factor # par or x
-        I_2 = (np.abs(vec_scat_amp_2)**2)*factor # perp or y
+    I_1 = (np.abs(vec_scat_amp_1)**2)*factor # par or x
+    I_2 = (np.abs(vec_scat_amp_2)**2)*factor # perp or y
 
     # the intensities should be real
     return np.stack([I_1.real, I_2.real], axis=-1)

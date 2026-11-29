@@ -608,6 +608,33 @@ def test_differential_cross_section():
     assert_equal(I_parperp_cad_kd, I_parperp)
 
 
+def near_field_intensity(m, x, thetas, kd):
+    """Intensities |S2|^2 and |S1|^2 including the near fields, from the
+    radial component of the Poynting vector, multiplied by |kd|^2 so that the
+    results can be dimensionalized by multiplying by 1/|k|^2.
+
+    This calculation was formerly an option (near_field=True) of
+    diff_scat_intensity(). We keep it here to test that the scattering cross
+    sections of Fu and Sudiarta in an absorbing medium include the near fields.
+    We didn't use the near-field intensity because, as Annie noted in the
+    docstring for diff_scat_intensity(): "Often, the full solutions that
+    include the near fields aren't wanted, for example when the total cross
+    section calculation includes the structure factor, and the combination of
+    the angle-dependent differential cross section multiplied by the structure
+    factor gives very high cross sections at the surface of the particle."
+
+    """
+    kd = np.atleast_1d(kd)[..., np.newaxis]
+    # calculate scattered fields in scattering plane coordinate system
+    Es_theta, Es_phi, Hs_theta, Hs_phi = \
+        mie._scat_fields_complex_medium(m, x, thetas, kd, near_field=True)
+    # calculate intensity and multiply by |kd|^2 so that resulting
+    # values can be dimensionalized by multiplying by 1/|k|^2
+    I_par = (Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
+    I_perp = (-Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
+    return np.stack([I_par, I_perp], axis=-1)
+
+
 def test_cross_section_complex_medium():
 
     # test that the cross sections calculated with the Mie solutions in absorbing
@@ -695,7 +722,7 @@ def test_cross_section_complex_medium():
                                                       wavelen)[0]
     # With full Mie solutions that include the near fields
     rho_scat = (k*distance).to("").magnitude
-    I_parperp = mie.diff_scat_intensity(m, x, theta, rho_scat, near_field=True)
+    I_parperp = near_field_intensity(m, x, theta, rho_scat)
     cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
     cscat_exact2_dimensional = (cscat_exact2/np.abs(k)**2).to("um^2")
 
@@ -836,7 +863,7 @@ def test_diff_scat_intensity_cartesian():
     kd = (2*np.pi*n_matrix/wavelen*Quantity(10000.0, "nm")).to("").magnitude
 
     # calculate differential scattered intensity in par/perp basis
-    I_parperp = mie.diff_scat_intensity(m, x, thetas, kd, near_field=False)
+    I_parperp = mie.diff_scat_intensity(m, x, thetas, kd)
     # broadcast over the phi dimension, allowing us to compare to cartesian
     # calculation
     I_parperp = np.repeat(I_parperp[..., np.newaxis, :], phis.shape, axis=2)
@@ -845,7 +872,6 @@ def test_diff_scat_intensity_cartesian():
     # if incident vector is unpolarized (1,1), then the resulting differential
     # scattered intensity should be the same as I_par, I_perp
     I_xy = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                   near_field=False,
                                    incident_vector = (1, 1))
 
     # calculate magnitudes (polarization axis is last)
@@ -922,37 +948,6 @@ def test_integrate_intensity_partial_phi():
     # only roundoff errors should be present, since quadrature is the same in
     # both calls
     assert_allclose(partial, full * (phi_max - phi_min)/(2*np.pi), rtol=1e-14)
-
-
-def test_value_errors():
-    '''
-    test the errors related to incorrect input
-    '''
-
-    # parameters of sample and source
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00 + 1e-4* 1.0j
-    n_particle = 1.59 + 1e-4 * 1.0j
-    thetas = np.linspace(np.pi/2, np.pi, 4)
-    phis = np.linspace(0, 2*np.pi, 3)
-
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-    k = 2*np.pi*n_matrix/wavelen
-    distance = Quantity(10000.0,'nm')
-    kd = (k*distance).to("").magnitude
-
-    with pytest.raises(ValueError):
-        # try to calculate near field in cartesian
-        _ = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                    near_field=True)
-        # calculate the differential scattered intensities
-    I_xy = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                   near_field=False)
-
-    _ = mie.diff_scat_intensity(m, x, thetas, kd, near_field=True)
 
 
 def test_dwell_time_and_energy():
