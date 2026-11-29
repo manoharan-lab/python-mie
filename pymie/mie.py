@@ -152,9 +152,17 @@ Y_POLARIZED = (0, 1)
 # efficiencies, asymmetry parameter)
 
 def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None):
-    """
-    Calculates the angular scattering of light intensity for parallel and
-    perpendicular polarization for a sphere.
+    """Calculates the angular scattering of light intensity for a sphere, in a
+    non-absorbing or absorbing medium.
+
+    The intensity is calculated from the far-field form of the scattered field,
+    using the vector scattering amplitude. When phis is None, the solutions are
+    given as a function of scattering angle theta, and the two components are
+    the scattered intensities in each channel (parallel and perpendicular to
+    the scattering plane). When phis are provided, the solutions are given as a
+    function of theta and azimuthal angle phi, and the two components describe
+    the scattered intensities in polarization channels oriented along x and y
+    in the lab frame.
 
     Parameters
     ----------
@@ -164,48 +172,100 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None):
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
     thetas : array-like
         array of angles. Must be specified in radians
-    kd : float
+    kd : float (default None)
         k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
-        distance away from the center of the particle. The standard far-field
-        solutions are obtained when distance >> radius in a non-absorbing
-        medium.
+        distance away from the center of the particle. If specified, the
+        intensity is multiplied by the attenuation factor exp(-2 Im(kd)), which
+        matters only in an absorbing medium. The near fields are neglected: the
+        intensity is calculated from the asymptotic form of the spherical
+        Hankel function in the far field (p. 94 of Bohren and Huffman), even at
+        the surface of the particle.
     phis : None or ndarray
-        azimuthal angles for which to calculate the diff scat intensity. If
-        set, a cartesian basis is used
-    incident_vector : 2-tuple (default None)
-        If supplied, gives the polarization direction in the appropriate basis
-        (cartesian if phis is set or scattering plane if not)
+        Azimuthal angles for which to calculate the diff scat intensity. If not
+        provided, scattering calculations will be carried out in the
+        scattering plane coordinate system, defined by basis vectors parallel
+        and perpendicular to scattering plane. If provided, scattering
+        calculations will be carried out in the basis defined by basis vectors
+        x and y in the lab frame, with z as the direction of propagation.
+    incident_vector : None or tuple
+        vector describing the incident electric field. It is multiplied by the
+        amplitude scattering matrix to find the vector scattering amplitude. If
+        phis are not provided, then this vector should be in the scattering
+        plane basis, where the first element is the parallel component and the
+        second element is the perpendicular component. If phis are provided,
+        then this vector should be in the cartesian basis, where the first
+        element is the x-component and the second element is the y-component.
+        Note that the vector for unpolarized light is the same in either basis,
+        since either way it should be an equal mix between the two othogonal
+        polarizations: (1,1). If incident_vector is None, the function assigns
+        a value based on the coordinate system. For the scattering plane basis,
+        the assigned value is (1,1) because most scattering plane calculations
+        we're interested in involve unpolarized light. For the cartesian basis,
+        the assigned value is (1,0) because if we are going to the trouble to
+        use the cartesian coordinate system, it is usually because we want to
+        do calculations using polarization, and these calculations are much
+        easier to convert to measured quantities when in the cartesian
+        coordinate system.
 
     Returns
     -------
-    ndarray : shape (2, ..., num_angles)
-        element 0 is ipar: |S_2|^2
-        element 1 is iperp: |S_1|^2
-        These are the differential scattering cross-sections * k^2 for
-        polarization parallel and perpendicular to scattering plane. See Bohren
-        & Huffman ch. 3 for details.
+    ndarray : array with shape (..., num_thetas, [num_phis], 2)
+        The two orthogonal components of scattered intensity as a function of
+        angle: parallel (|S_2|^2) and perpendicular (|S_1|^2) to the scattering
+        plane if phis is None, or in the polarization channels along x and y if
+        phis are provided. These are the differential scattering cross-sections
+        multiplied by k^2 or by |k|^2 in an absorbing medium.
+
+    Notes
+    -----
+    These intensities are technically "unitless." The intensities would get
+    their units from the E_n term in the fields, which gets its units from an
+    E_0 term, which is taken to be 1 here. To get an intensity with real units
+    you would need to multiply these by |E_0|**2 where E_0 is the amplitude of
+    the incident wave at the origin, as well as by 1/|k|^2 (1/np.abs(k)**2),
+    where k is the wavevector in media.
+
+    References
+    ----------
+    [1] C. F. Bohren and D. R. Huffman. Absorption and scattering of light by
+    small particles. Wiley-VCH (2004), chapter 4.4.1.
+    [2] Q. Fu and W. Sun, "Mie theory for light scattering by a spherical
+    particle in an absorbing medium". Applied Optics, 40, 9 (2001).
+
     """
-    if (kd is not None) or (phis is not None):
-        return diff_scat_intensity(m, x, thetas, kd=kd, phis=phis,
-                                   incident_vector=incident_vector)
+    vec_scat_amp_1, vec_scat_amp_2 = vector_scattering_amplitude(
+        m, x, thetas, phis=phis, incident_vector=incident_vector)
 
-    # Mie scattering preliminaries
-    nstop = _nstop(x.max())
+    # calculate the intensities. We multiply by a factor that accounts for
+    # the dependence of the intensity on the distance away d from the
+    # scatterer, which is necessary when the medium is absorbing. The
+    # factor is derived from the multiplication of the exponential term
+    # (the asymptotic form at large d of the spherical Hankel equations,
+    # which account for near fields, see _scat_fields_complex_medium())
+    # with its conjugate, assuming that k can be complex. The form reduces
+    # down to 1/(kd)^2 when k is real, which is the factor usually used to
+    # get the final intensity in a non-absorbing medium (p. 113 of Bohren
+    # and Huffman).
+    if kd is not None:
+        # add axes corresponding to theta (and phi)
+        kd = np.atleast_1d(kd)[..., np.newaxis]
+        if phis is not None:
+            kd = kd[..., np.newaxis]
+        # The factor is normally e^(-2 Im(kd))/|kd|^2, but we simplify it to
+        # e^(-2 Im(kd)) so that the resulting non-dimensional cross-sections
+        # can be dimensionalized by multiplying by 1/|k|^2 (just as with
+        # cross-sections returned by other functions). In a non-absorbing
+        # medium, the simplified factor is unity.
+        factor = np.exp(-2*kd.imag)
+    else:
+        factor = 1
 
-    coeffs = _scatcoeffs(m, x, nstop)
-    n = np.arange(nstop)+1.
-    prefactor = (2*n+1.)/(n*(n+1.))
+    I_1 = (np.abs(vec_scat_amp_1)**2)*factor # par or x
+    I_2 = (np.abs(vec_scat_amp_2)**2)*factor # perp or y
 
-    S1, S2 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
-    ipar = np.absolute(S2)**2
-    iperp = np.absolute(S1)**2
-
-    if incident_vector is not None:
-        ipar = ipar * incident_vector[0]
-        iperp = iperp * incident_vector[1]
-
-    # put polarization along last dimension
-    return np.stack([ipar, iperp], axis=-1)
+    # put polarization channel along last dimension; the intensities should be
+    # real already
+    return np.stack([I_1, I_2], axis=-1)
 
 
 def calc_ang_scat_RG(m, x, angles):
@@ -528,7 +588,7 @@ def calc_dwell_time(radius, n_medium, n_particle, wavelen,
         angles = np.linspace(min_angle, np.pi, num_angles)
         distance = radius.max()
         kd = (k*distance).to("").magnitude
-        diff_cscat = diff_scat_intensity(m, x, angles, kd)
+        diff_cscat = calc_ang_scat(m, x, angles, kd)
         cscat = integrate_intensity(diff_cscat, angles, kd,
                                     polarization=UNPOLARIZED)
     else:
@@ -563,7 +623,7 @@ def calc_reflectance(radius, n_medium, n_particle, wavelen,
         distance = rmax
         k = np.atleast_1d(2*np.pi/wavelen_media)
         kd = (k*distance).to("").magnitude
-        diff_cscat = diff_scat_intensity(m, x, thetas, kd)
+        diff_cscat = calc_ang_scat(m, x, thetas, kd)
         refl_cscat = integrate_intensity(diff_cscat, thetas, kd,
                                          polarization=UNPOLARIZED)
         refl_cscat = refl_cscat/k**2
@@ -1291,135 +1351,13 @@ def _scat_fields_complex_medium(m, x, thetas, kd, near_field=False):
         # note that these solutions are not currently used anywhere in mie.py.
         # When the fields are multiplied to calculate the intensity, the
         # exponential terms reduce down to a term that depends on kd (see
-        # diff_scat_intensity(). So these equations lead to
+        # calc_ang_scat()). So these equations lead to
         # intensities that are the same as those calculated with the scattering
-        # matrix in diff_scat_intensity().
+        # matrix in calc_ang_scat().
         # We leave the expressions here in case users ever have a need to know
         # the actual fields, rather than the intensities.
 
     return Es_theta, Es_phi, Hs_theta, Hs_phi
-
-
-def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
-                        incident_vector=None):
-    """Calculates the differential scattered intensity for both absorbing and
-    non-absorbing medium.
-
-    The intensity is calculated from the far-field form of the scattered field,
-    using the vector scattering amplitude (see vector_scattering_amplitude()).
-    When phis is None, the solutions are given as a function of scattering
-    angle theta, and the two components are parallel and perpendicular to the
-    scattering plane. When phis are provided, the solutions are given as a
-    function of theta and azimuthal angle phi, and the two components are along
-    x and y in the lab frame.
-
-    Parameters
-    ----------
-    m : complex, array-like
-        complex particle relative refractive index, n_part/n_med
-    x : complex, array-like
-        size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
-    thetas : array-like
-        Scattering angles.  Must be in radians.
-    kd : float (default None)
-        k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
-        distance away from the center of the particle. If specified, the
-        intensity is multiplied by the attenuation factor exp(-2 Im(kd)), which
-        matters only in an absorbing medium. The near fields are neglected: the
-        intensity is calculated from the asymptotic form of the spherical
-        Hankel function in the far field (p. 94 of Bohren and Huffman), even at
-        the surface of the particle.
-    phis : None or ndarray
-        Azimuthal angles for which to calculate the diff scat intensity. If not
-        provided, scattering calculations will be carried out in the
-        scattering plane coordinate system, defined by basis vectors parallel
-        and perpendicular to scattering plane. If provided, scattering
-        calculations will be carried out in the basis defined by basis vectors
-        x and y in the lab frame, with z as the direction of propagation.
-    incident_vector : None or tuple
-        vector describing the incident electric field. It is multiplied by the
-        amplitude scattering matrix to find the vector scattering amplitude. If
-        phis are not provided, then this vector should be in the scattering
-        plane basis, where the first element is the parallel component and the
-        second element is the perpendicular component. If phis are provided,
-        then this vector should be in the cartesian basis, where the first
-        element is the x-component and the second element is the y-component.
-        Note that the vector for unpolarized light is the same in either basis,
-        since either way it should be an equal mix between the two othogonal
-        polarizations: (1,1). If incident_vector is None, the function assigns
-        a value based on the coordinate system. For the scattering plane basis,
-        the assigned value is (1,1) because most scattering plane calculations
-        we're interested in involve unpolarized light. For the cartesian basis,
-        the assigned value is (1,0) because if we are going to the trouble to
-        use the cartesian coordinate system, it is usually because we want to
-        do calculations using polarization, and these calculations are much
-        easier to convert to measured quantities when in the cartesian
-        coordinate system.
-
-    Returns
-    -------
-    I components : array with shape (..., num_thetas, [num_phis], 2)
-        The two orthogonal components of scattered intensity as a function of
-        angle. If in cartesian coordinate system, each component is a function
-        of theta and phi values. If in scattering plane coordinate system, each
-        component is an array of theta values (dimensionless). These
-        intensities are technically "unitless." The intensities would get their
-        units from the E_n term in the fields, which gets its units from an E_0
-        term, which is taken to be 1 here. To get an intensity with real units
-        you would need to multiply these by |E_0|**2 where E_0 is the amplitude
-        of the incident wave at the origin, as well as by 1/|k|^2 (see Notes).
-
-    Notes
-    -----
-    To get dimensional cross-sections, multiply by 1/|k|^2 (1/np.abs(k)**2),
-    where k is the wavevector in media.
-
-    References
-    ----------
-    C. F. Bohren and D. R. Huffman. Absorption and scattering of light by
-    small particles. Wiley-VCH (2004), chapter 4.4.1.
-    Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
-    in an absorbing medium". Applied Optics, 40, 9 (2001).
-
-    """
-    if kd is not None:
-        # ensure that broadcasting will work correctly by adding an axis
-        # corresponding to theta
-        kd = np.atleast_1d(kd)[..., np.newaxis]
-        if phis is not None:
-            kd = kd[..., np.newaxis]
-
-    # calculate vector scattering amplitude
-    vec_scat_amp_1, vec_scat_amp_2 = vector_scattering_amplitude(m, x,
-                                       thetas,
-                                       phis=phis,
-                                       incident_vector=incident_vector)
-
-    # calculate the intensities. We multiply by a factor that accounts for
-    # the dependence of the intensity on the distance away d from the
-    # scatterer, which is necessary when the medium is absorbing. The
-    # factor is derived from the multiplication of the exponential term
-    # (the asymptotic form at large d of the spherical Hankel equations,
-    # which account for near fields, see _scat_fields_complex_medium())
-    # with its conjugate, assuming that k can be complex. The form reduces
-    # down to 1/(kd)^2 when k is real, which is the factor usually used to
-    # get the final intensity in a non-absorbing medium (p. 113 of Bohren
-    # and Huffman).
-    if kd is not None:
-        # The factor is normally e^(-2 Im(kd))/|kd|^2, but we simplify it to
-        # e^(-2 Im(kd)) so that the resulting non-dimensional cross-sections
-        # can be dimensionalized by multiplying by 1/|k|^2 (just as with
-        # cross-sections returned by other functions). In a non-absorbing
-        # medium, the simplified factor is unity.
-        factor = np.exp(-2*kd.imag)
-    else:
-        factor = 1
-
-    I_1 = (np.abs(vec_scat_amp_1)**2)*factor # par or x
-    I_2 = (np.abs(vec_scat_amp_2)**2)*factor # perp or y
-
-    # the intensities should be real
-    return np.stack([I_1.real, I_2.real], axis=-1)
 
 
 def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,

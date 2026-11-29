@@ -590,9 +590,10 @@ def test_pis_taus():
 
 
 def test_differential_cross_section():
-    """
-    Tests that the differential cross-sections from diff_scat_intensity()
-    and calc_ang_scat() are the same for a non-absorbing medium.
+    """Tests that the differential cross-sections from calc_ang_scat() are the
+    same with and without kd for a non-absorbing medium, since the attenuation
+    factor is then unity.
+
     """
     # set parameters
     wavelen = Quantity("400.0 nm")
@@ -607,26 +608,14 @@ def test_differential_cross_section():
     x = size_parameter(wavelen, n_matrix, radius)
 
     # With far-field Mie solutions
-    I_parperp_cad = mie.calc_ang_scat(m, x, theta)
+    I_parperp = mie.calc_ang_scat(m, x, theta)
 
     # With Mie solutions at surface of particle (but neglecting near-fields)
     kd = (k*distance).to("").magnitude
-    incident_vector = [1, 1]
-    I_parperp = mie.diff_scat_intensity(m, x, theta, kd,
-                                        incident_vector =
-                                        incident_vector)
+    I_parperp_kd = mie.calc_ang_scat(m, x, theta, kd=kd)
 
-    # since both of these functions rely on the same routine to calculate the
-    # amplitude scattering matrix, they should give results to within
-    # floating-point precision
-    assert_allclose(I_parperp, I_parperp_cad, rtol=1e-14)
-
-    # Now check that calc_ang_dist() calls diff_scat_intensity
-    # when kd is specified
-    I_parperp_cad_kd = mie.calc_ang_scat(m, x, theta, kd=kd)
-
-    # should be exactly equal
-    assert_equal(I_parperp_cad_kd, I_parperp)
+    # the attenuation factor is exactly 1, so the results should be equal
+    assert_equal(I_parperp_kd, I_parperp)
 
 
 def near_field_intensity(m, x, thetas, kd):
@@ -888,7 +877,7 @@ def test_diff_scat_intensity_cartesian():
     kd = (2*np.pi*n_matrix/wavelen*Quantity(10000.0, "nm")).to("").magnitude
 
     # calculate differential scattered intensity in par/perp basis
-    I_parperp = mie.diff_scat_intensity(m, x, thetas, kd)
+    I_parperp = mie.calc_ang_scat(m, x, thetas, kd)
     # broadcast over the phi dimension, allowing us to compare to cartesian
     # calculation
     I_parperp = np.repeat(I_parperp[..., np.newaxis, :], phis.shape, axis=2)
@@ -896,8 +885,8 @@ def test_diff_scat_intensity_cartesian():
     # calculate differential scattered intensity in xy basis
     # if incident vector is unpolarized (1,1), then the resulting differential
     # scattered intensity should be the same as I_par, I_perp
-    I_xy = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                   incident_vector = (1, 1))
+    I_xy = mie.calc_ang_scat(m, x, thetas, kd, phis=phis,
+                             incident_vector = (1, 1))
 
     # calculate magnitudes (polarization axis is last)
     I_xy_mag = np.sqrt((I_xy**2).sum(axis=-1))
