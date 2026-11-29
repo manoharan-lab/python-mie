@@ -151,8 +151,7 @@ Y_POLARIZED = (0, 1)
 # User-facing functions for the most often calculated quantities (form factor,
 # efficiencies, asymmetry parameter)
 
-def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None,
-                  check=False):
+def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None):
     """
     Calculates the angular scattering of light intensity for parallel and
     perpendicular polarization for a sphere.
@@ -176,8 +175,6 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None,
     incident_vector : 2-tuple (default None)
         If supplied, gives the polarization direction in the appropriate basis
         (cartesian if phis is set or scattering plane if not)
-    check : Boolean (optional)
-        if true, outputs scattering efficiencies
 
     Returns
     -------
@@ -202,19 +199,6 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None,
     S1, S2 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
     ipar = np.absolute(S2)**2
     iperp = np.absolute(S1)**2
-
-    if check:
-        opt = _amplitude_scattering_matrix(nstop, prefactor,
-                                           coeffs, 0).real
-        qscat, qext, qback = calc_efficiencies(m, x)
-        print('Number of terms:')
-        print(nstop)
-        print('Scattering, extinction, and backscattering efficiencies:')
-        print(qscat, qext, qback)
-        print('Extinction efficiency from optical theorem:')
-        print((4./x**2)*opt)
-        print('Asymmetry parameter')
-        print(calc_g(m, x))
 
     if incident_vector is not None:
         ipar = ipar * incident_vector[0]

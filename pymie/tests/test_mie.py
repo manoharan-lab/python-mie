@@ -120,6 +120,27 @@ def test_cross_sections_match_efficiencies(m, x):
     assert_allclose(cback, np.abs(S1_back)**2, rtol=1e-12)
 
 
+@pytest.mark.parametrize("m, x", [([1.59/1.33 + 1e-4j], [11.0]),
+                                  ([(0.62 + 2.08j)/1.33], [5.0]),
+                                  ([1.59/1.33, 1.45/1.33 + 1e-3j],
+                                   [5.0, 10.0])])
+def test_optical_theorem(m, x):
+    """Test that the extinction efficiency equals (4/x^2) Re S(0), the
+    optical theorem (B&H eq. 4.76 after substituting Q_ext = C_ext/(pi a^2))
+
+    """
+    m = np.array(m)
+    x = np.array(x)
+    _, qext, _ = mie.calc_efficiencies(m, x)
+    S1, S2, _, _ = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
+    # S1(0) = S2(0) because pi_n(0) = tau_n(0) = n(n+1)/2 (B&H eq. 4.74)
+    assert_allclose(S1[..., 0], S2[..., 0], rtol=1e-12)
+
+    qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
+    # both are sums over the same coefficients, so only roundoff errors
+    assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
+
+
 def test_form_factor():
     wavelen = Quantity('658.0 nm')
     radius = Quantity('0.85 um')
