@@ -676,7 +676,8 @@ def test_cross_section_complex_medium():
     # With Mie solutions in absorbing medium
     rho_scat = (k*distance).to("").magnitude
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
-    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                          polarization=mie.UNPOLARIZED)
     cscat_exact_dimensional = (cscat_exact/np.abs(k)**2).to("um^2")
 
     # check that intensity equations without the asymptotic form of the spherical
@@ -723,7 +724,8 @@ def test_cross_section_complex_medium():
     # With full Mie solutions that include the near fields
     rho_scat = (k*distance).to("").magnitude
     I_parperp = near_field_intensity(m, x, theta, rho_scat)
-    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                           polarization=mie.UNPOLARIZED)
     cscat_exact2_dimensional = (cscat_exact2/np.abs(k)**2).to("um^2")
 
     assert_allclose(cscat_exact2_dimensional.magnitude,
@@ -742,7 +744,8 @@ def test_cross_section_complex_medium():
     # With full Mie solutions
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
 
-    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                           polarization=mie.UNPOLARIZED)
     cscat_exact3_dimensional = (cscat_exact3/np.abs(k)**2).to("um^2")
 
     # With far-field Mie solutions
@@ -778,7 +781,8 @@ def test_multilayer_complex_medium():
 
     # with imag solutions
     I_parperp = mie.calc_ang_scat(marray, xarray, angles, kd=kd)
-    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd)[..., -1]
+    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd,
+                                         polarization=mie.UNPOLARIZED)
 
     cscat_imag_dimensional = (cscat_imag/np.abs(k)**2).to("nm^2")
 
@@ -906,7 +910,8 @@ def test_integrate_intensity_cartesian():
     I_parperp = mie.calc_ang_scat(m, x, thetas, kd=kd)
 
     # integrate the differential scattered intensities
-    cscat_xy = mie.integrate_intensity(I_xy, thetas, kd, phis=phis)[..., -1]
+    cscat_xy = mie.integrate_intensity(I_xy, thetas, kd, phis=phis,
+                                       polarization=mie.X_POLARIZED)
     cscat_xy_dimensional = (cscat_xy/np.abs(k)**2).to("nm^2")
 
     # check that intensity equations without the asymptotic form of the spherical
@@ -915,15 +920,13 @@ def test_integrate_intensity_cartesian():
     cscat_xy_old = Quantity(6010696.7108612377, "nm^2")
     assert_allclose(cscat_xy_dimensional.magnitude, cscat_xy_old.magnitude)
 
-    cscat_parperp = mie.integrate_intensity(I_parperp, thetas, kd=kd)[..., -1]
-
+    cscat_parperp = mie.integrate_intensity(I_parperp, thetas, kd=kd,
+                                            polarization=mie.UNPOLARIZED)
     # check that the integrated cross sections are equal to within rounding
     # error
     assert_allclose(cscat_xy, cscat_parperp, rtol=1e-14)
 
 
-@pytest.mark.xfail(reason="integrate_intensity() weights the polarizations "
-                   "as for light polarized along x")
 def test_integrate_intensity_partial_phi():
     """Test that integrating the intensity for unpolarized light over part of
     the azimuthal range gives the corresponding fraction of the integral over
@@ -937,17 +940,58 @@ def test_integrate_intensity_partial_phi():
     thetas = np.linspace(0, np.pi, 500)
     intensity = mie.calc_ang_scat(m, x, thetas)
 
-    full = mie.integrate_intensity(intensity, thetas)
+    full = mie.integrate_intensity(intensity, thetas,
+                                   polarization=mie.UNPOLARIZED)
     # the integrals of cos^2(phi) and sin^2(phi) over this range differ, so the
     # test fails if the parallel and perpendicular intensities are weighted as
     # for polarized light
     phi_min, phi_max = 0, np.pi/3
-    partial = mie.integrate_intensity(intensity, thetas, phi_min=phi_min,
+    partial = mie.integrate_intensity(intensity, thetas,
+                                      polarization=mie.UNPOLARIZED,
+                                      phi_min=phi_min,
                                       phi_max=phi_max)
 
     # only roundoff errors should be present, since quadrature is the same in
     # both calls
     assert_allclose(partial, full * (phi_max - phi_min)/(2*np.pi), rtol=1e-14)
+
+
+def test_integrate_intensity_errors():
+    """Test that integrate_intensity() raises exceptions for polarization
+    states and intensities that cannot be integrated correctly
+
+    """
+    wavelen = Quantity('658.0 nm')
+    radius = Quantity('0.85 um')
+    m = index_ratio(1.59 + 1e-4j, 1.00)
+    x = size_parameter(wavelen, 1.00, radius)
+    thetas = np.linspace(0, np.pi, 19)
+    phis = np.linspace(0, 2*np.pi, 13)
+    intensity = mie.calc_ang_scat(m, x, thetas)
+    intensity_2d = mie.calc_ang_scat(m, x, thetas, phis=phis)
+
+    # polarization is not given
+    with pytest.raises(TypeError):
+        mie.integrate_intensity(intensity, thetas)
+
+    # polarization states that aren't Jones vectors or aren't normalizable
+    for polarization in ["polarized", (1, 0, 0), 1.0, (0, 0), (0j, 0j)]:
+        with pytest.raises(ValueError):
+            mie.integrate_intensity(intensity, thetas,
+                                    polarization=polarization)
+
+    # dscat does not contain dependence on phi when polarization is specified
+    with pytest.raises(ValueError):
+        mie.integrate_intensity(intensity, thetas,
+                                polarization=mie.X_POLARIZED)
+
+    # shapes don't match
+    with pytest.raises(ValueError):
+        mie.integrate_intensity(intensity_2d, thetas,
+                                polarization=mie.UNPOLARIZED)
+    with pytest.raises(ValueError):
+        mie.integrate_intensity(intensity, thetas, phis=phis,
+                                polarization=mie.X_POLARIZED)
 
 
 def test_dwell_time_and_energy():

@@ -138,6 +138,16 @@ from . import Quantity, index_ratio, mie_specfuncs
 from . import size_parameter, ureg
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
 
+# Polarization states of the incident light, for calc_ang_scat() and
+# integrate_intensity(). A polarization state is either UNPOLARIZED or a Jones
+# vector (E_x, E_y) for light traveling along z, which can be complex to
+# describe elliptical polarization. X_POLARIZED and Y_POLARIZED are the Jones
+# vectors for light linearly polarized along x and y.
+UNPOLARIZED = "unpolarized"
+X_POLARIZED = (1, 0)
+Y_POLARIZED = (0, 1)
+
+
 # User-facing functions for the most often calculated quantities (form factor,
 # efficiencies, asymmetry parameter)
 
@@ -535,7 +545,8 @@ def calc_dwell_time(radius, n_medium, n_particle, wavelen,
         distance = radius.max()
         kd = (k*distance).to("").magnitude
         diff_cscat = diff_scat_intensity(m, x, angles, kd)
-        cscat = integrate_intensity(diff_cscat, angles, kd)[..., -1]
+        cscat = integrate_intensity(diff_cscat, angles, kd,
+                                    polarization=UNPOLARIZED)
     else:
         cscat = calc_cross_sections(m, x, eps1 = eps1, eps2 = eps2)[0]
         cscat = cscat * 1/k**2
@@ -569,7 +580,8 @@ def calc_reflectance(radius, n_medium, n_particle, wavelen,
         k = np.atleast_1d(2*np.pi/wavelen_media)
         kd = (k*distance).to("").magnitude
         diff_cscat = diff_scat_intensity(m, x, thetas, kd)
-        refl_cscat = integrate_intensity(diff_cscat, thetas, kd)[..., -1]
+        refl_cscat = integrate_intensity(diff_cscat, thetas, kd,
+                                         polarization=UNPOLARIZED)
         refl_cscat = refl_cscat/k**2
     else:
         refl_cscat = calc_integrated_cross_section(m, x, thetas)
@@ -1426,8 +1438,8 @@ def diff_scat_intensity(m, x, thetas, kd=None, phis=None,
     return np.stack([I_1.real, I_2.real], axis=-1)
 
 
-def integrate_intensity(dscat, thetas, kd=None,
-                        phi_min=0.0, phi_max=2*np.pi, phis=None):
+def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
+                        phi_min=0.0, phi_max=2*np.pi):
     """
     Calculates the scattering cross section by integrating the differential
     scattered intensity. If the medium is absorbing, kd should be specified.
@@ -1436,33 +1448,44 @@ def integrate_intensity(dscat, thetas, kd=None,
     The integration is done over scattering angles theta and azimuthal angles
     phi using the trapezoid rule.
 
+    The intensity can be given in two forms:
+
+    -   As a function of theta only (phis is None). The intensity must be for
+        unpolarized light, which does not depend on phi, and the integral over
+        phi from phi_min to phi_max is done analytically. For polarized light,
+        the intensity depends on phi, and when that dependency is not captured
+        in dscat, a ValueError is raised.
+    -   As a function of theta and phi, with azimuthal angles phis. The
+        integral over phi is done numerically. Use this form for polarized
+        light.
+
     Parameters
     ----------
     dscat : array-like with shape (..., num_thetas, [num_phis], 2)
-        differential scattered intensities for both polarizations. Can be
-        functions of theta or of theta and phi.
+        differential scattered intensities in the parallel and perpendicular
+        channels, as returned by calc_ang_scat().
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles
     kd : array-like, shape (...)
         wavevector in medium times distance (from the center of the particle)
         at which to integrate intensity
-    phi_min : float
-        minimum azimuthal angle, default set to 0. Used only if phis is None
-        (coordinate system is scattering plane)
-    phi_max : float
-        maximum azimuthal angle, default set to 2*pi. Used only if phis is None
-        (coordinate system is scattering plane)
+    polarization : UNPOLARIZED or 2-tuple (required keyword argument)
+        polarization state of the incident light for which dscat was
+        calculated: either UNPOLARIZED or a Jones vector (E_x, E_y)
     phis : None or ndarray, shape ([angle_leading_dims], num_phis)
         azimuthal angles
+    phi_min : float
+        minimum azimuthal angle, default set to 0. Used only if phis is None
+    phi_max : float
+        maximum azimuthal angle, default set to 2*pi. Used only if phis is None
 
     Returns
     -------
-    sigma: array-like with shape (...)
-        integrated cross section
-    sigma_1: array-like with shape (...)
-        integrated cross section for first component of basis
-    sigma_2: array-like with shape (...)
-        integrated cross section for second component of basis
+    ndarray : shape (...)
+        scattering cross section over the range of angles integrated, for the
+        given incident polarization state.  If the range covers all angles,
+        this is the total scattering cross section (accuracy depends on
+        quadrature)
 
     Notes
     -----
@@ -1470,60 +1493,56 @@ def integrate_intensity(dscat, thetas, kd=None,
     (1/np.abs(k)**2) to recover the dimensional cross-sections.
 
     """
-    # add axis for polarization dimension
-    thetas = thetas[..., np.newaxis]
+    _check_polarization(polarization)
+    dscat = np.asarray(dscat)
+    thetas = np.asarray(thetas)
+    num_thetas = thetas.shape[-1]
 
-    # do phi integral first because it's the next-to-last dimension in dscat
-    # when specified (thus phis will broadcast with dscat)
     if phis is not None:
-        phis = phis[..., np.newaxis]
-        integrand = np.trapezoid(dscat, x=phis, axis=-2)
+        phis = np.asarray(phis)
+        if dscat.shape[-3:-1] != (num_thetas, phis.shape[-1]):
+            raise ValueError("If phis are given, dscat must have shape "
+                             "(..., num_thetas, num_phis, 2)")
+        # the scattered intensity is the sum of the two components
+        intensity = np.sum(dscat, axis=-1)
+        # integrate over phi, the last axis of the intensity.  The axis we add
+        # to phis corresponds to theta
+        integrand = np.trapezoid(intensity, x=phis[..., np.newaxis, :],
+                                 axis=-1)
     else:
-        integrand = dscat
-        # integrate over phi: multiply by factor to integrate over phi
-        # (this factor is the integral of cos(phi)**2 and sin(phi)**2 in
-        # parallel and perpendicular polarizations, respectively)
-        # This factor is needed to account for polarization, which introduces
-        # factors of cos(phi) and sin(phi) for the electric fields.
-        factor = np.array([(phi_max/2 + np.sin(2*phi_max)/4
-                            - phi_min/2 - np.sin(2*phi_min)/4),
-                           (phi_max/2 - np.sin(2*phi_max)/4
-                            - phi_min/2 + np.sin(2*phi_min)/4)])
-        integrand = integrand * factor
+        if dscat.shape[-2] != num_thetas:
+            raise ValueError("If phis are not given, dscat must have shape "
+                             "(..., num_thetas, 2)")
+        if not _is_unpolarized(polarization):
+            raise ValueError("phis must be specified for polarized light")
+        # the intensity for unpolarized light is the mean of the intensities
+        # for the two polarizations and does not depend on phi
+        intensity = np.mean(dscat, axis=-1)
+        integrand = intensity * (phi_max - phi_min)
 
     # integrate diff. cross-sections over theta using Jacobian
     integrand = integrand * np.abs(np.sin(thetas))
-    # shape of integrand is (..., num_thetas, num_polarization)
-    sigma = np.trapezoid(integrand, x=thetas, axis=-2)
+    # shape of integrand is (..., num_thetas)
+    sigma = np.trapezoid(integrand, x=thetas, axis=-1)
 
     # multiply by factor that accounts for attenuation in the incident light
     # (see Sudiarta and Chylek (2001), eq 10).
     # if the imaginary part of k is close to 0 (because the medium index is
     # close to 0), then use the limit value of factor for the calculations
     if kd is not None:
-        # add axis corresponding to polarization
-        kd = np.atleast_1d(kd)[..., np.newaxis]
-
+        kd = np.atleast_1d(kd)
         exponent = np.exp(2*kd.imag)
-        factor_limit = 2
+        factor_limit = 1
         # ignore division by zero in case k.imag=0; we'll replace the nans
         # with the limit value of factor anyway
         with np.errstate(divide='ignore', invalid='ignore'):
             factor = np.where(kd.imag <= 1e-6, factor_limit,
-                              1 / (exponent / (2*kd.imag)
-                                   + (1 - exponent) / (2*kd.imag)**2))
-    else:
-        # far field result
-        factor = 2
+                              1 / (2 * (exponent / (2*kd.imag)
+                                        + (1 - exponent) / (2*kd.imag)**2)))
 
-    # calculate the averaged sigma (polarization axis is last)
-    sigma = sigma * factor
-    sigma_avg = sigma.sum(axis=-1)/2
+        sigma = sigma * factor
 
-    sigma_arr = np.array((sigma[..., 0], sigma[..., 1], sigma_avg))
-
-    # rotate polarization axis to end
-    return np.moveaxis(sigma_arr, 0, -1)
+    return sigma
 
 
 def diff_abs_intensity_complex_medium(m, x, thetas, ktd):
@@ -1799,6 +1818,32 @@ def vector_scattering_amplitude(m, x, thetas,
         vec_scat_amp_y = S4*incident_vector[0] + S1*incident_vector[1]
 
         return vec_scat_amp_x, vec_scat_amp_y
+
+
+def _check_polarization(polarization):
+    """Validate polarization and raise ValueError if it is not UNPOLARIZED or a
+    nonzero Jones vector (E_x, E_y)
+
+    """
+    if isinstance(polarization, str):
+        if polarization != UNPOLARIZED:
+            # !r in the f-string means to output repr(). Shows quotes and raw
+            # escape characters if present
+            raise ValueError(f"Unknown polarization {polarization!r}; must be "
+                             "UNPOLARIZED or a Jones vector (E_x, E_y)")
+        return
+    try:
+        e_x, e_y = polarization
+    except (TypeError, ValueError):
+        raise ValueError(f"Polarization {polarization!r} must be UNPOLARIZED "
+                          "or a Jones vector (E_x, E_y)")
+    if np.abs(e_x)**2 + np.abs(e_y)**2 == 0:
+        raise ValueError("Jones vector must be nonzero")
+
+
+def _is_unpolarized(polarization):
+    """True if polarization is UNPOLARIZED, False if it is a Jones vector"""
+    return isinstance(polarization, str) and polarization == UNPOLARIZED
 
 
 def _amplitude_scattering_matrix(n_stop, prefactor, coeffs, thetas):

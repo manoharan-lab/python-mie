@@ -579,9 +579,6 @@ class TestVectorizedInternalFunctions():
         mie.amplitude_scattering_matrix(), diff_scat_intensity(), and
         integrate_intensity() vectorize properly
 
-        TODO: test vectorized near-field calculation in
-        diff_scat_intensity()
-
         """
         m, x, wavelen, radius, n_particle, n_matrix = \
             mx(num_wavelen=num_wavelen, num_layer=num_layer, **self.mxargs,
@@ -593,8 +590,11 @@ class TestVectorizedInternalFunctions():
         thetas = self.thetas
         if not cartesian:
             phis = None
+            polarization = mie.UNPOLARIZED
         else:
             phis = np.linspace(0, 2*np.pi, num_phi)
+            # the cartesian calculation is for light polarized along x
+            polarization = mie.X_POLARIZED
 
         vsa = mie.vector_scattering_amplitude(m, x, thetas, phis=phis)
 
@@ -608,6 +608,7 @@ class TestVectorizedInternalFunctions():
         i12 = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis)
 
         integral = mie.integrate_intensity(i12, thetas, kd,
+                                           polarization=polarization,
                                            phi_min=0.0,
                                            phi_max=2*np.pi,
                                            phis=phis)
@@ -632,8 +633,6 @@ class TestVectorizedInternalFunctions():
         i2 = np.zeros_like(S1)
 
         sigma = np.zeros(num_wavelen)
-        sigma_1 = np.zeros_like(sigma)
-        sigma_2 = np.zeros_like(sigma)
 
         m = np.atleast_1d(m)
         x = np.atleast_1d(x)
@@ -651,6 +650,7 @@ class TestVectorizedInternalFunctions():
                                              phis = phis)
 
             integral_loop = mie.integrate_intensity(i_loop, thetas, kd[i],
+                                                    polarization=polarization,
                                                     phi_min=0.0,
                                                     phi_max=2*np.pi,
                                                     phis=phis)
@@ -658,9 +658,7 @@ class TestVectorizedInternalFunctions():
             S1[i], S2[i], S3[i], S4[i] = mat_loop
             amp0[i], amp1[i] = vsa_loop
             i1[i], i2[i] = i_loop[..., 0], i_loop[..., 1]
-            sigma_1[i] = integral_loop[..., 0].squeeze()
-            sigma_2[i] = integral_loop[..., 1].squeeze()
-            sigma[i] = integral_loop[..., -1].squeeze()
+            sigma[i] = integral_loop.squeeze()
 
 
         assert_equal(mat[0], S1)
@@ -674,10 +672,8 @@ class TestVectorizedInternalFunctions():
         assert_equal(i12[..., 0], i1)
         assert_equal(i12[..., 1], i2)
 
-        assert_equal(integral[..., 0], sigma_1)
-        assert_equal(integral[..., 1], sigma_2)
-        assert_equal(integral[..., -1], sigma)
-
+        assert integral.shape == (num_wavelen,)
+        assert_equal(integral, sigma)
 
 
 class TestVectorizedUserFunctions():
