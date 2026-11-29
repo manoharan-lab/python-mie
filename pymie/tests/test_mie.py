@@ -863,8 +863,8 @@ def test_integrate_intensity_cartesian():
     # parameters of sample and source
     wavelen = Quantity('658.0 nm')
     radius = Quantity('0.85 um')
-    n_matrix = 1.00 + 1e-4* 1.0j
-    n_particle = 1.59 + 1e-4 * 1.0j
+    n_matrix = 1.00 + 1e-4j
+    n_particle = 1.59 + 1e-4j
     thetas = np.linspace(0, np.pi, 500)
     phis = np.linspace(0, 2*np.pi, 550)
 
@@ -894,6 +894,35 @@ def test_integrate_intensity_cartesian():
     # check that the integrated cross sections are equal to within rounding
     # error
     assert_allclose(cscat_xy, cscat_parperp, rtol=1e-14)
+
+
+@pytest.mark.xfail(reason="integrate_intensity() weights the polarizations "
+                   "as for light polarized along x")
+def test_integrate_intensity_partial_phi():
+    """Test that integrating the intensity for unpolarized light over part of
+    the azimuthal range gives the corresponding fraction of the integral over
+    the full range (intensity for unpolarized light does not depend on phi).
+
+    """
+    wavelen = Quantity('658.0 nm')
+    radius = Quantity('0.85 um')
+    m = index_ratio(1.59 + 1e-4j, 1.00)
+    x = size_parameter(wavelen, 1.00, radius)
+    thetas = np.linspace(0, np.pi, 500)
+    intensity = mie.calc_ang_scat(m, x, thetas)
+
+    full = mie.integrate_intensity(intensity, thetas)
+    # the integrals of cos^2(phi) and sin^2(phi) over this range differ, so the
+    # test fails if the parallel and perpendicular intensities are weighted as
+    # for polarized light
+    phi_min, phi_max = 0, np.pi/3
+    partial = mie.integrate_intensity(intensity, thetas, phi_min=phi_min,
+                                      phi_max=phi_max)
+
+    # only roundoff errors should be present, since quadrature is the same in
+    # both calls
+    assert_allclose(partial, full * (phi_max - phi_min)/(2*np.pi), rtol=1e-14)
+
 
 def test_value_errors():
     '''
