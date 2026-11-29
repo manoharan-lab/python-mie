@@ -189,7 +189,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, incident_vector=None,
     n = np.arange(nstop)+1.
     prefactor = (2*n+1.)/(n*(n+1.))
 
-    S2, S1 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
+    S1, S2 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
     ipar = np.absolute(S2)**2
     iperp = np.absolute(S1)**2
 
@@ -237,7 +237,7 @@ def calc_ang_scat_RG(m, x, angles):
         Rayleigh-Gans approximation.
     """
     prefactor = -1j * (2./3.) * x**3 * np.absolute(m - 1)
-    S2, S1 = _amplitude_scattering_matrix_RG(prefactor, x, angles)
+    S1, S2 = _amplitude_scattering_matrix_RG(prefactor, x, angles)
     ipar = np.absolute(S2)**2
     iperp = np.absolute(S1)**2
 
@@ -1730,7 +1730,7 @@ def amplitude_scattering_matrix(m, x, thetas, phis=None):
     coeffs = _scatcoeffs(m, x, nstop)
 
     # calculate amplitude scattering matrix in scattering plane basis
-    S2, S1 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
+    S1, S2 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
 
     if phis is not None:
         # expand dims to allow broadcasting over phi
@@ -1852,7 +1852,8 @@ def vector_scattering_amplitude(m, x, thetas,
 
 
 def _amplitude_scattering_matrix(n_stop, prefactor, coeffs, thetas):
-    """Amplitude scattering matrix from Mie coefficients (B&H eq. 4.74)
+    """Amplitude scattering matrix elements S1 and S2 from Mie coefficients
+    (B&H eq. 4.74)
 
     For fast vectorized calculations over thetas, this function uses
     matrix-vector products (@ operator in numpy) instead of np.sum().
@@ -1876,11 +1877,12 @@ def _amplitude_scattering_matrix(n_stop, prefactor, coeffs, thetas):
     # Follows B&H eq. 4.74. Result should have shape (..., num_thetas).
     S1 = sum_over_order(pis, a) + sum_over_order(taus, b)
     S2 = sum_over_order(taus, a) + sum_over_order(pis, b)
-    return S2, S1
+    return S1, S2
 
 
 def _amplitude_scattering_matrix_RG(prefactor, x, thetas):
-    """Amplitude scattering matrix from Rayleigh-Gans approximation
+    """Amplitude scattering matrix elements S1 and S2 from Rayleigh-Gans
+    approximation
 
     """
     if x.shape[-1] > 1:
@@ -1897,7 +1899,7 @@ def _amplitude_scattering_matrix_RG(prefactor, x, thetas):
     # result should have shape (..., num_angles)
     S1 = prefactor * 3 * p
     S2 = S1 * np.cos(thetas)
-    return S2, S1
+    return S1, S2
 
 def _shift_and_pad(arr):
     """Shifts an array arr along the order axis by one element and inserts
