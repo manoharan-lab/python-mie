@@ -1599,190 +1599,44 @@ def diff_abs_intensity_complex_medium(m, x, thetas, ktd):
     return I_par.real, I_perp.real
 
 
-def amplitude_scattering_matrix(m, x, thetas, phis=None):
-    """
-    Calculates the amplitude scattering matrix for an n-dim array of thetas
-    (and phis if in cartesian coordinate system)
+def amplitude_scattering_matrix(m, x, thetas):
+    """Calculates the elements S1 and S2 of the amplitude scattering matrix
+    for a sphere.
 
     Elements of the amplitude scattering matrix are arranged as:
     [S2  S3]
     [S4  S1]
 
-    Change of basis from scattering plane to lab frame cartesian is calculated
-    by multiplying (M^-1)*S*M where S is the amplitude scattering matrix and
-    M is the change of basis matrix. The change of basis matrix M is:
+    For a sphere, the amplitude scattering matrix is diagonal (S3 = S4 = 0) in
+    the scattering-plane basis, so that the components of the scattered field
+    are proportional to S2 E_par and S1 E_perp, where E_par and E_perp are the
+    components of the incident field (Bohren and Huffman eq. 4.75).
 
-    [cosphi  sinphi]
-    [sinphi -cosphi]
-
-    (from Bohren and Huffman, 3.2, page 61)
-
-    This matrix is equal to its inverse, so we can get the scattering matrix
-    in the cartesian coordinate system by multiplying:
-
-    [cosphi  sinphi] * [S2  S3] * [cosphi  sinphi]
-    [sinphi -cosphi]   [S4  S1]   [sinphi -cosphi]
-
-    in Mie theory, we have S3 = S4 = 0, so this simplifies to:
-
-    =   [cosphi  sinphi] * [S2   0] * [cosphi  sinphi]
-        [sinphi -cosphi]   [0   S1]   [sinphi -cosphi]
-
-    =   [cosphi  sinphi] * [S2*cosphi  S2*sinphi]
-        [sinphi -cosphi]   [S1*sinphi -S1*cosphi]
-
-    =   [S2*cosphi**2 + S1*sinphi**2       S2*sinphi*cosphi - S1*sinphi*cosphi]
-        [S2*cosphi*sinphi-S1*cosphi*sinphi         S2*sinphi**2 + S1*cosphi**2]
-
-    see pages 22-23,51-53 in Annie Stephenson lab notebook #3 for orignal notes
-
-    Parameters:
+    Parameters
     ----------
     m : array-like, shape (..., num_layers)
-        index ratio between the particle and sample
+        relative refractive index, n_particle/n_medium (can be complex)
     x : array-like, shape (..., num_layers)
         size parameter
-    thetas : array
-        theta angles
-    phis : None or array
-        azimuthal angles for which to calculate the scattering matrix. If not
-        provided (default), the calculation is done in the scattering plane
-        basis. If provided, the calculation is done in the cartesian basis.
+    thetas : array-like, shape ([angle_leading_dims], num_thetas)
+        scattering angles, in radians
 
-    Returns:
-    --------
-    S1, S2, S3, S4: tuple of arrays
-       amplitude scattering matrix elements for all values (e.g. wavelengths)
-       and theta. Shapes of all arrays are (..., num_theta, [num_phi])
+    Returns
+    -------
+    S1, S2 : tuple of ndarrays, each with shape (..., num_thetas)
+        amplitude scattering matrix elements for values in all leading axes
+        (e.g. wavelengths) and values of theta.
+
     """
     # calculate n-array
     nstop = _nstop(x.max())
     n = np.arange(nstop)+1.
-    prefactor  = (2*n+1)/(n*(n+1))
+    prefactor = (2*n + 1) / (n*(n + 1))
 
     # calculate mie coefficients
     coeffs = _scatcoeffs(m, x, nstop)
 
-    # calculate amplitude scattering matrix in scattering plane basis
-    S1, S2 = _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
-
-    if phis is not None:
-        # expand dims to allow broadcasting over phi
-        S1 = S1[..., np.newaxis]
-        S2 = S2[..., np.newaxis]
-        phis = phis[..., np.newaxis, :]
-
-        # calculate elements of scattering matrix
-        cosphi = np.cos(phis)
-        sinphi = np.sin(phis)
-        S1_xy = S2*(sinphi)**2 + S1*(cosphi)**2
-        S2_xy = S2*(cosphi)**2 + S1*(sinphi)**2
-        S3_xy = S2*sinphi*cosphi - S1*sinphi*cosphi
-        S4_xy = S2*cosphi*sinphi - S1*cosphi*sinphi
-        return S1_xy, S2_xy, S3_xy, S4_xy
-    else:
-        S3 = np.zeros_like(S1)
-        S4 = np.zeros_like(S1)
-        return S1, S2, S3, S4
-
-
-def vector_scattering_amplitude(m, x, thetas,
-                                phis = None,
-                                incident_vector = None):
-    '''
-    Calculates the vector scattering amplitude for an nd array of thetas and
-    phis. For more info on the vector scattering amplitude and how to
-    calculate it, see Bohren and Huffman, pg 70-73 of section 3.4 Extinction,
-    Scattering, and Absorption.
-
-    When phis are not provided, we are in the scattering-plane basis, and the
-    default incident electric field vector assumes that the incident light is
-    unpolarized (equally split between the parallel and perpendicular
-    components of the electric field). The vector scattering amplitude can be
-    calculated by:
-
-            [S2   0] * [1]  = [S2]
-            [0   S1]   [1]    [S1]
-
-    where the vector is normalized after the multiplication
-
-    When phis are provided, we are in the cartesian basis. If the incident
-    electric field vector indicates the incident light is unpolarized, it is
-    equally split between the x and y components of the electric field, so the
-    vector scattering amplitude can be calculated by:
-
-        [S2 S3] * [1] = [S2 + S3]
-        [S4 S1]   [1]   [S4 + S1]
-
-    however, in most cases, if we are in the cartesian coordinate system, we
-    are more interested in calculating the the scattered light given and
-    initial polarization of the initial light, since this calculation cannot be
-    done in the scattering plane coordinate system. If we assume the initial
-    polarization is in the +x direction, the vector scattering amplitude will
-    be:
-
-        [S2 S3] * [1] = [S2]
-        [S4 S1]   [0] = [S4]
-
-    where the vector is normalized after the multiplication. The default value
-    is then +x when set to incident_vector is set to None.
-
-    Parameters:
-    ----------
-    m: float or array-like
-        index ratio between the particle and sample
-    x: float or array-like
-        size parameter
-    thetas: array-like
-        scattering angles
-    incident_vector : None or tuple
-        vector describing the incident electric field. It is multiplied by the
-        amplitude scattering matrix to find the vector scattering amplitude. If
-        phis are not provided, then this vector should be in the scattering
-        plane basis, where the first element is the parallel component and the
-        second element is the perpendicular component. If phis are provided,
-        then this vector should be in the cartesian basis, where the first
-        element is the x-component and the second element is the y-component.
-        Note that the vector for unpolarized light is the same in either basis,
-        since either way it should be an equal mix between the two othogonal
-        polarizations: (1,1). If incident_vector is None, the function assigns
-        a value based on the coordinate system. For the scattering plane basis,
-        the assigned value is (1,1) because most scattering plane calculations
-        we're interested in involve unpolarized light. For the cartesian basis,
-        the assigned value is (1,0) because if we are going to the trouble to
-        use the cartesian coordinate system, it is usually because we want to
-        do calculations using polarization, and these calculations are much
-        easier to convert to measured quantities when in the cartesian
-        coordinate system.
-    phis: ndarray or None
-        azimuthal angles
-
-
-    Returns:
-    --------
-    vector scattering amplitude: tuple of arrays (..., num_theta, [num_phi])
-        tuple describing the vector scattering amplitude in the specified
-        coordinate system. not normalized.
-    '''
-    # calculate the amplitude scattering matrix
-    S1, S2, S3, S4 = amplitude_scattering_matrix(m, x, thetas,
-                                                 phis = phis)
-
-    if phis is None:
-        if incident_vector is None:
-            incident_vector = (1,1) # assume unpolarized
-        vec_scat_amp_par = S2*incident_vector[0]
-        vec_scat_amp_perp = S1*incident_vector[1]
-
-        return vec_scat_amp_par, vec_scat_amp_perp
-
-    else:
-        if incident_vector is None:
-            incident_vector = (1,0) # assume x-polarized
-        vec_scat_amp_x = S2*incident_vector[0] + S3*incident_vector[1]
-        vec_scat_amp_y = S4*incident_vector[0] + S1*incident_vector[1]
-
-        return vec_scat_amp_x, vec_scat_amp_y
+    return _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
 
 
 def _check_polarization(polarization):

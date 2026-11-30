@@ -113,7 +113,7 @@ def test_cross_sections_match_efficiencies(m, x):
     assert_allclose(cabs, (qext - qscat) * geometric, rtol=1e-12)
     assert_allclose(g, mie.calc_g(m, x), rtol=1e-14)
 
-    _, S1, _, _ = mie.amplitude_scattering_matrix(m, x, np.array([np.pi]))
+    S1, _ = mie.amplitude_scattering_matrix(m, x, np.array([np.pi]))
     # last axis of S1 is the scattering angle
     S1_back = S1[..., 0]
     assert_allclose(qback * geometric, np.abs(S1_back)**2, rtol=1e-12)
@@ -132,8 +132,9 @@ def test_optical_theorem(m, x):
     m = np.array(m)
     x = np.array(x)
     _, qext, _ = mie.calc_efficiencies(m, x)
-    S1, S2, _, _ = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
-    # S1(0) = S2(0) because pi_n(0) = tau_n(0) = n(n+1)/2 (B&H eq. 4.74)
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
+    # S1(0) = S2(0) because pi_n = tau_n = n(n+1)/2 in the forward direction
+    # (theta = 0, or mu = cos(theta) = 1; see B&H p. 112).
     assert_allclose(S1[..., 0], S2[..., 0], rtol=1e-12)
 
     qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
@@ -817,56 +818,6 @@ def test_multilayer_complex_medium():
     assert_allclose(cscat_real, cscat_imag)
 
 
-def test_vector_scattering_amplitude_2d_theta_cartesian():
-    '''
-    Test that the amplitude scattering vector assuming x-polarized incident
-    light calculated by amp_scat_vec_2d_theta_xy() matches what we get by doing
-    the matrix multiplication manually
-
-    amp_scat_vec_2d_theta_xy() converts from the parallel/perpendicular basis
-    by doing the change of basis matrix multiplication in the function
-
-    Here, we carry out the change of basis manually and plug in the numbers
-    to make sure the two methods match.
-
-    [as_vec_x]  = [cos(phi)  sin(phi)] * [S2  0] * [cos(phi)  sin(phi)] * [1]
-    [as_vec_y]    [sin(phi) -cos(phi)]   [0  S1]   [sin(phi) -cos(phi)]   [0]
-
-                = [S2cos(phi)^2       +       S1sin(phi)^2]
-                  [S2cos(phi)sin(phi) - S1cos(phi)sin(phi)]
-
-    '''
-
-    # parameters of sample and source
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00
-    n_particle = 1.59
-    thetas = np.linspace(np.pi/2, np.pi, 2)
-    phis = np.linspace(0, 2*np.pi, 4)
-
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-
-    # calculate the amplitude scattering matrix in xy basis
-    as_vec_x0, as_vec_y0 = mie.vector_scattering_amplitude(m, x, thetas,
-                                                           phis=phis)
-
-    # calculate the amplitude scattering matrix in par/perp basis.
-    S1_sp, S2_sp, _, _ = mie.amplitude_scattering_matrix(m, x, thetas)
-
-    S1_sp = S1_sp[..., np.newaxis]
-    S2_sp = S2_sp[..., np.newaxis]
-    cosphi = np.cos(phis)
-    sinphi = np.sin(phis)
-    as_vec_x = S2_sp * cosphi**2 + S1_sp * sinphi**2
-    as_vec_y = S2_sp * cosphi * sinphi - S1_sp * cosphi * sinphi
-
-    assert_allclose(as_vec_x0, as_vec_x)
-    assert_allclose(as_vec_y0, as_vec_y)
-
-
 def mie_sphere():
     """m and x for the sphere used in the polarization tests"""
     wavelen = Quantity('658.0 nm')
@@ -888,7 +839,7 @@ def test_calc_ang_scat_polarization_weights():
     cos2 = np.cos(phis)**2
     sin2 = np.sin(phis)**2
 
-    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)[:2]
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)
     intensity = np.stack([np.abs(S2)**2, np.abs(S1)**2], axis=-1)
 
     def weights(polarization):
@@ -937,7 +888,7 @@ def test_calc_ang_scat_without_phis():
     """
     m, x = mie_sphere()
     thetas = np.linspace(0, np.pi, 7)
-    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)[:2]
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)
     zero = np.zeros_like(thetas)[np.newaxis]
 
     # for x-polarized light, all of the scattered light should be polarized
@@ -1217,8 +1168,7 @@ def test_wiscombe(m_w, x, qext_w, qsca_w, g_w, S1_0_w, S1_180_w):
 
     qsca, qext, _ = mie.calc_efficiencies(m, x)
     g = mie.calc_g(m, x)
-    S1, S2, _, _ = mie.amplitude_scattering_matrix(m, x,
-                                                   np.array([0, np.pi]))
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0, np.pi]))
     S1 = S1.squeeze()
     S2 = S2.squeeze()
 

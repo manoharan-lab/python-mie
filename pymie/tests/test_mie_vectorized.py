@@ -389,8 +389,6 @@ class TestVectorizedInternalFunctions():
         * vectorization not yet tested
     amplitude_scattering_matrix() :
         tested by `test_vectorized_angular_functions()`
-    vector_scattering_amplitude() :
-        tested by `test_vectorized_angular_functions()`
     _amplitude_scattering_matrix() :
         not tested explicitly here, but tested implicitly in
         `test_vectorized_calc_ang_scat()`
@@ -569,13 +567,11 @@ class TestVectorizedInternalFunctions():
 
     @pytest.mark.parametrize("num_wavelen,num_layer",
                              [(1, 1), (10, 1), (1, 5), (10, 5)])
-    @pytest.mark.parametrize("cartesian", [False, True])
-    def test_vectorized_angular_functions(self, num_wavelen,
-                                          num_layer,
-                                          cartesian):
-        """Tests that mie.vector_scattering_amplitude(),
-        mie.amplitude_scattering_matrix(), calc_ang_scat() with kd, and
-        integrate_intensity() vectorize properly
+    @pytest.mark.parametrize("with_phis", [False, True])
+    def test_vectorized_angular_functions(self, num_wavelen, num_layer,
+                                          with_phis):
+        """Tests that mie.amplitude_scattering_matrix(), calc_ang_scat() with
+        kd, and integrate_intensity() vectorize properly.
 
         """
         m, x, wavelen, radius, n_particle, n_matrix = \
@@ -586,7 +582,7 @@ class TestVectorizedInternalFunctions():
         num_theta = self.thetas.size
 
         thetas = self.thetas
-        if not cartesian:
+        if not with_phis:
             phis = None
             polarization = mie.UNPOLARIZED
         else:
@@ -594,9 +590,7 @@ class TestVectorizedInternalFunctions():
             # with phis, calculate the intensity for light polarized along x
             polarization = mie.X_POLARIZED
 
-        vsa = mie.vector_scattering_amplitude(m, x, thetas, phis=phis)
-
-        mat = mie.amplitude_scattering_matrix(m, x, thetas, phis=phis)
+        mat = mie.amplitude_scattering_matrix(m, x, thetas)
 
         # choose distance reasonably close to the particle for differential
         # scattering calculations
@@ -614,22 +608,18 @@ class TestVectorizedInternalFunctions():
 
         # check that shapes of all the computed quantities are correct
         expected_shape = (num_wavelen, ) + (num_theta,)
-        if phis is not None:
-            expected_shape = (num_wavelen, ) + (num_theta,) + (num_phi,)
-        for element in vsa + mat:
+        for element in mat:
             assert element.shape == expected_shape
+        if phis is not None:
+            expected_shape = expected_shape + (num_phi,)
         assert i12.shape == expected_shape + (2,)
 
         # check that vectorized calculations match looped calculations over
         # scalars
-        amp0 = np.zeros(expected_shape, dtype=complex)
-        amp1 = np.zeros_like(amp0)
-        S1 = np.zeros(expected_shape, dtype=complex)
+        S1 = np.zeros((num_wavelen, num_theta), dtype=complex)
         S2 = np.zeros_like(S1)
-        S3 = np.zeros_like(S1)
-        S4 = np.zeros_like(S1)
-        i1 = np.zeros_like(S1)
-        i2 = np.zeros_like(S1)
+        i1 = np.zeros(expected_shape)
+        i2 = np.zeros_like(i1)
 
         sigma = np.zeros(num_wavelen)
 
@@ -638,15 +628,10 @@ class TestVectorizedInternalFunctions():
         kd = np.atleast_1d(kd)
         for i in range(num_wavelen):
             # m[[i]] preserves 2D array
-            mat_loop = mie.amplitude_scattering_matrix(m[[i]], x[[i]],
-                                                       thetas,
-                                                       phis = phis)
+            mat_loop = mie.amplitude_scattering_matrix(m[[i]], x[[i]], thetas)
 
-            vsa_loop = mie.vector_scattering_amplitude(m[[i]], x[[i]],
-                                                       thetas,
-                                                       phis = phis)
             i_loop = mie.calc_ang_scat(m[[i]], x[[i]], thetas, kd[i],
-                                       phis = phis, polarization=polarization)
+                                       phis=phis, polarization=polarization)
 
             integral_loop = mie.integrate_intensity(i_loop, thetas, kd[i],
                                                     polarization=polarization,
@@ -654,19 +639,12 @@ class TestVectorizedInternalFunctions():
                                                     phi_max=2*np.pi,
                                                     phis=phis)
 
-            S1[i], S2[i], S3[i], S4[i] = mat_loop
-            amp0[i], amp1[i] = vsa_loop
+            S1[i], S2[i] = mat_loop
             i1[i], i2[i] = i_loop[..., 0], i_loop[..., 1]
             sigma[i] = integral_loop.squeeze()
 
-
         assert_equal(mat[0], S1)
         assert_equal(mat[1], S2)
-        assert_equal(mat[2], S3)
-        assert_equal(mat[3], S4)
-
-        assert_equal(vsa[0], amp0)
-        assert_equal(vsa[1], amp1)
 
         assert_equal(i12[..., 0], i1)
         assert_equal(i12[..., 1], i2)
