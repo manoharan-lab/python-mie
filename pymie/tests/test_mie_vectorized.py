@@ -571,8 +571,8 @@ class TestVectorizedInternalFunctions():
                              [(1, 1), (10, 1), (1, 5), (10, 5)])
     @pytest.mark.parametrize("cartesian", [False, True])
     def test_vectorized_angular_functions(self, num_wavelen,
-                                                    num_layer,
-                                                    cartesian):
+                                          num_layer,
+                                          cartesian):
         """Tests that mie.vector_scattering_amplitude(),
         mie.amplitude_scattering_matrix(), calc_ang_scat() with kd, and
         integrate_intensity() vectorize properly
@@ -591,7 +591,7 @@ class TestVectorizedInternalFunctions():
             polarization = mie.UNPOLARIZED
         else:
             phis = np.linspace(0, 2*np.pi, num_phi)
-            # the cartesian calculation is for light polarized along x
+            # with phis, calculate the intensity for light polarized along x
             polarization = mie.X_POLARIZED
 
         vsa = mie.vector_scattering_amplitude(m, x, thetas, phis=phis)
@@ -603,7 +603,8 @@ class TestVectorizedInternalFunctions():
         k = 2*np.pi*n_matrix/wavelen
         d = 10*np.atleast_1d(radius)[-1]
         kd = np.atleast_1d(k*d).to("").magnitude
-        i12 = mie.calc_ang_scat(m, x, thetas, kd, phis=phis)
+        i12 = mie.calc_ang_scat(m, x, thetas, kd, phis=phis,
+                                polarization=polarization)
 
         integral = mie.integrate_intensity(i12, thetas, kd,
                                            polarization=polarization,
@@ -645,7 +646,7 @@ class TestVectorizedInternalFunctions():
                                                        thetas,
                                                        phis = phis)
             i_loop = mie.calc_ang_scat(m[[i]], x[[i]], thetas, kd[i],
-                                       phis = phis)
+                                       phis = phis, polarization=polarization)
 
             integral_loop = mie.integrate_intensity(i_loop, thetas, kd[i],
                                                     polarization=polarization,
