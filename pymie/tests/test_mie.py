@@ -113,11 +113,33 @@ def test_cross_sections_match_efficiencies(m, x):
     assert_allclose(cabs, (qext - qscat) * geometric, rtol=1e-12)
     assert_allclose(g, mie.calc_g(m, x), rtol=1e-14)
 
-    _, S1, _, _ = mie.amplitude_scattering_matrix(m, x, np.array([np.pi]))
+    S1, _ = mie.amplitude_scattering_matrix(m, x, np.array([np.pi]))
     # last axis of S1 is the scattering angle
     S1_back = S1[..., 0]
     assert_allclose(qback * geometric, np.abs(S1_back)**2, rtol=1e-12)
     assert_allclose(cback, np.abs(S1_back)**2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("m, x", [([1.59/1.33 + 1e-4j], [11.0]),
+                                  ([(0.62 + 2.08j)/1.33], [5.0]),
+                                  ([1.59/1.33, 1.45/1.33 + 1e-3j],
+                                   [5.0, 10.0])])
+def test_optical_theorem(m, x):
+    """Test that the extinction efficiency equals (4/x^2) Re S(0), the
+    optical theorem (B&H eq. 4.76 after substituting Q_ext = C_ext/(pi a^2))
+
+    """
+    m = np.array(m)
+    x = np.array(x)
+    _, qext, _ = mie.calc_efficiencies(m, x)
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
+    # S1(0) = S2(0) because pi_n = tau_n = n(n+1)/2 in the forward direction
+    # (theta = 0, or mu = cos(theta) = 1; see B&H p. 112).
+    assert_allclose(S1[..., 0], S2[..., 0], rtol=1e-12)
+
+    qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
+    # both are sums over the same coefficients, so only roundoff errors
+    assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
 
 
 def test_form_factor():
@@ -146,10 +168,14 @@ def test_form_factor():
                            7.24176462105438, 76.2910238480798, 54.1983836607738,
                            93.5508557840006])
 
-    iparperp = mie.calc_ang_scat(m, x, angles)
+    # MiePlot reports |S2|^2 and |S1|^2, the intensities for incident light
+    # polarized parallel and perpendicular to the scattering plane
+    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
+    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
     # squeeze to remove singlet wavelength dimension
-    assert_array_almost_equal(iparperp[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iparperp[..., 1].squeeze(), iperp_bhmie)
+    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
+    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)
+
 
 def test_efficiencies():
     x = np.array([0.01, 0.01778279, 0.03162278, 0.05623413, 0.1, 0.17782794,
@@ -209,6 +235,7 @@ def test_efficiencies():
     # point for large size parameters)
     assert_array_almost_equal(qback, qback_bhmie, decimal=2)
 
+
 def test_absorbing_materials():
     # test calculations for gold, which has a high imaginary refractive index
     # wavelen = Quantity('658.0 nm')
@@ -231,10 +258,14 @@ def test_absorbing_materials():
                            24.9801217735053, 53.2319915708624,
                            8.26505988320951, 47.4736966179677])
 
-    iparperp = mie.calc_ang_scat(m, x, angles)
-    # squeeze to remove singlet wavelen axis before comparison
-    assert_array_almost_equal(iparperp[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iparperp[..., 1].squeeze(), iperp_bhmie)
+    # MiePlot reports |S2|^2 and |S1|^2, the intensities for incident light
+    # polarized parallel and perpendicular to the scattering plane
+    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
+    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
+    # squeeze to remove singlet wavelength dimension
+    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
+    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)
+
 
 def test_multilayer_spheres():
     # test that form factors and cross sections are the same for a
@@ -569,9 +600,10 @@ def test_pis_taus():
 
 
 def test_differential_cross_section():
-    """
-    Tests that the differential cross-sections from diff_scat_intensity()
-    and calc_ang_scat() are the same for a non-absorbing medium.
+    """Tests that the differential cross-sections from calc_ang_scat() are the
+    same with and without kd for a non-absorbing medium, since the attenuation
+    factor is then unity.
+
     """
     # set parameters
     wavelen = Quantity("400.0 nm")
@@ -586,26 +618,45 @@ def test_differential_cross_section():
     x = size_parameter(wavelen, n_matrix, radius)
 
     # With far-field Mie solutions
-    I_parperp_cad = mie.calc_ang_scat(m, x, theta)
+    I_parperp = mie.calc_ang_scat(m, x, theta)
 
     # With Mie solutions at surface of particle (but neglecting near-fields)
     kd = (k*distance).to("").magnitude
-    incident_vector = [1, 1]
-    I_parperp = mie.diff_scat_intensity(m, x, theta, kd,
-                                        incident_vector =
-                                        incident_vector)
+    I_parperp_kd = mie.calc_ang_scat(m, x, theta, kd=kd)
 
-    # since both of these functions rely on the same routine to calculate the
-    # amplitude scattering matrix, they should give results to within
-    # floating-point precision
-    assert_allclose(I_parperp, I_parperp_cad, rtol=1e-14)
+    # the attenuation factor is exactly 1, so the results should be equal
+    assert_equal(I_parperp_kd, I_parperp)
 
-    # Now check that calc_ang_dist() calls diff_scat_intensity
-    # when kd is specified
-    I_parperp_cad_kd = mie.calc_ang_scat(m, x, theta, kd=kd)
 
-    # should be exactly equal
-    assert_equal(I_parperp_cad_kd, I_parperp)
+def near_field_intensity(m, x, thetas, kd):
+    """Components of the scattered intensity for unpolarized light, including
+    the near fields, from the radial component of the Poynting vector,
+    multiplied by |kd|^2 so that the results can be dimensionalized by
+    multiplying by 1/|k|^2.
+
+    This calculation was formerly an option (near_field=True) of
+    diff_scat_intensity(). We keep it here to test that the scattering cross
+    sections of Fu and Sudiarta in an absorbing medium include the near fields.
+    We didn't use the near-field intensity because, as Annie noted in the
+    docstring for diff_scat_intensity(): "Often, the full solutions that
+    include the near fields aren't wanted, for example when the total cross
+    section calculation includes the structure factor, and the combination of
+    the angle-dependent differential cross section multiplied by the structure
+    factor gives very high cross sections at the surface of the particle."
+
+    """
+    kd = np.atleast_1d(kd)[..., np.newaxis]
+    # calculate scattered fields in scattering plane coordinate system
+    Es_theta, Es_phi, Hs_theta, Hs_phi = \
+        mie._scat_fields_complex_medium(m, x, thetas, kd, near_field=True)
+    # calculate intensity and multiply by |kd|^2 so that resulting
+    # values can be dimensionalized by multiplying by 1/|k|^2
+    I_par = (Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
+    I_perp = (-Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
+
+    # for unpolarized light, half the incident intensity is in each
+    # polarization channel
+    return np.stack([I_par, I_perp], axis=-1) / 2
 
 
 def test_cross_section_complex_medium():
@@ -649,7 +700,8 @@ def test_cross_section_complex_medium():
     # With Mie solutions in absorbing medium
     rho_scat = (k*distance).to("").magnitude
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
-    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                          polarization=mie.UNPOLARIZED)
     cscat_exact_dimensional = (cscat_exact/np.abs(k)**2).to("um^2")
 
     # check that intensity equations without the asymptotic form of the spherical
@@ -695,8 +747,9 @@ def test_cross_section_complex_medium():
                                                       wavelen)[0]
     # With full Mie solutions that include the near fields
     rho_scat = (k*distance).to("").magnitude
-    I_parperp = mie.diff_scat_intensity(m, x, theta, rho_scat, near_field=True)
-    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    I_parperp = near_field_intensity(m, x, theta, rho_scat)
+    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                           polarization=mie.UNPOLARIZED)
     cscat_exact2_dimensional = (cscat_exact2/np.abs(k)**2).to("um^2")
 
     assert_allclose(cscat_exact2_dimensional.magnitude,
@@ -715,7 +768,8 @@ def test_cross_section_complex_medium():
     # With full Mie solutions
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
 
-    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat)[..., -1]
+    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat,
+                                           polarization=mie.UNPOLARIZED)
     cscat_exact3_dimensional = (cscat_exact3/np.abs(k)**2).to("um^2")
 
     # With far-field Mie solutions
@@ -751,7 +805,8 @@ def test_multilayer_complex_medium():
 
     # with imag solutions
     I_parperp = mie.calc_ang_scat(marray, xarray, angles, kd=kd)
-    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd)[..., -1]
+    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd,
+                                         polarization=mie.UNPOLARIZED)
 
     cscat_imag_dimensional = (cscat_imag/np.abs(k)**2).to("nm^2")
 
@@ -763,167 +818,229 @@ def test_multilayer_complex_medium():
     assert_allclose(cscat_real, cscat_imag)
 
 
-def test_vector_scattering_amplitude_2d_theta_cartesian():
-    '''
-    Test that the amplitude scattering vector assuming x-polarized incident
-    light calculated by amp_scat_vec_2d_theta_xy() matches what we get by doing
-    the matrix multiplication manually
-
-    amp_scat_vec_2d_theta_xy() converts from the parallel/perpendicular basis
-    by doing the change of basis matrix multiplication in the function
-
-    Here, we carry out the change of basis manually and plug in the numbers
-    to make sure the two methods match.
-
-    [as_vec_x]  = [cos(phi)  sin(phi)] * [S2  0] * [cos(phi)  sin(phi)] * [1]
-    [as_vec_y]    [sin(phi) -cos(phi)]   [0  S1]   [sin(phi) -cos(phi)]   [0]
-
-                = [S2cos(phi)^2       +       S1sin(phi)^2]
-                  [S2cos(phi)sin(phi) - S1cos(phi)sin(phi)]
-
-    '''
-
-    # parameters of sample and source
+def mie_sphere():
+    """m and x for the sphere used in the polarization tests"""
     wavelen = Quantity('658.0 nm')
     radius = Quantity('0.85 um')
-    n_matrix = 1.00
-    n_particle = 1.59
-    thetas = np.linspace(np.pi/2, np.pi, 2)
-    phis = np.linspace(0, 2*np.pi, 4)
-
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-
-    # calculate the amplitude scattering matrix in xy basis
-    as_vec_x0, as_vec_y0 = mie.vector_scattering_amplitude(m, x, thetas,
-                                                           phis=phis)
-
-    # calculate the amplitude scattering matrix in par/perp basis.
-    S1_sp, S2_sp, _, _ = mie.amplitude_scattering_matrix(m, x, thetas)
-
-    S1_sp = S1_sp[..., np.newaxis]
-    S2_sp = S2_sp[..., np.newaxis]
-    cosphi = np.cos(phis)
-    sinphi = np.sin(phis)
-    as_vec_x = S2_sp * cosphi**2 + S1_sp * sinphi**2
-    as_vec_y = S2_sp * cosphi * sinphi - S1_sp * cosphi * sinphi
-
-    assert_allclose(as_vec_x0, as_vec_x)
-    assert_allclose(as_vec_y0, as_vec_y)
+    m = index_ratio(1.59 + 1e-4j, 1.00)
+    x = size_parameter(wavelen, 1.00, radius)
+    return m, x
 
 
-def test_diff_scat_intensity_cartesian():
-    '''
-    Test that the magnitude of the differential scattered intensity is the
-    same in the xy basis as it is in the parallel, perpendicular basis, as
-    long as the incident light is unpolarized for both
+def test_calc_ang_scat_polarization_weights():
+    """Test that the components of the scattered intensity as a function of
+    phi are |S2|^2 and |S1|^2 weighted by the intensity of the incident field
+    polarized parallel and perpendicular to the scattering plane (B&H p. 62)
 
-    This should be true because a rotation around phi brings the par/perp basis
-    into the x,y basis
-    '''
-    # parameters of sample and source
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00 + 1e-4* 1.0j
-    n_particle = 1.59 + 1e-4 * 1.0j
-    thetas = np.linspace(np.pi/2, np.pi, 4)
-    phis = np.linspace(0, 2*np.pi, 3)
+    """
+    m, x = mie_sphere()
+    thetas = np.linspace(0.1, 3.0, 7)
+    phis = np.linspace(0, 2*np.pi, 37)
+    cos2 = np.cos(phis)**2
+    sin2 = np.sin(phis)**2
 
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-    kd = (2*np.pi*n_matrix/wavelen*Quantity(10000.0, "nm")).to("").magnitude
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)
+    intensity = np.stack([np.abs(S2)**2, np.abs(S1)**2], axis=-1)
 
-    # calculate differential scattered intensity in par/perp basis
-    I_parperp = mie.diff_scat_intensity(m, x, thetas, kd, near_field=False)
-    # broadcast over the phi dimension, allowing us to compare to cartesian
-    # calculation
-    I_parperp = np.repeat(I_parperp[..., np.newaxis, :], phis.shape, axis=2)
+    def weights(polarization):
+        result = mie.calc_ang_scat(m, x, thetas, phis=phis,
+                                   polarization=polarization)
+        assert result.shape == (1, thetas.size, phis.size, 2)
+        # dividing by |S2|^2 and |S1|^2 leaves the weights
+        return result / intensity[..., np.newaxis, :]
 
-    # calculate differential scattered intensity in xy basis
-    # if incident vector is unpolarized (1,1), then the resulting differential
-    # scattered intensity should be the same as I_par, I_perp
-    I_xy = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                   near_field=False,
-                                   incident_vector = (1, 1))
+    def assert_weights(actual, desired):
+        # The weights are of order 1 and pass through zero, so we use an
+        # absolute tolerance of about 10 times the double-precision roundoff
+        # (2.2e-16). Then broadcast over theta.
+        assert_allclose(actual, np.broadcast_to(desired, actual.shape),
+                        rtol=0, atol=2e-15)
 
-    # calculate magnitudes (polarization axis is last)
-    I_xy_mag = np.sqrt((I_xy**2).sum(axis=-1))
-    I_par_perp_mag = np.sqrt((I_parperp**2).sum(axis=-1))
+    # x-polarized light
+    assert_weights(weights(mie.X_POLARIZED)[..., 0], cos2)
+    assert_weights(weights(mie.X_POLARIZED)[..., 1], sin2)
 
-    # check that the magnitudes are equal
-    assert_allclose(I_xy_mag, I_par_perp_mag, rtol=1e-15)
+    # should get same results when we specify an unnormalized Jones vector
+    assert_weights(weights((2, 0)), weights(mie.X_POLARIZED))
 
-def test_integrate_intensity_cartesian():
-    '''
-    Test that when integrated over all theta and phi angles, the intensities
-    calculated in the par/perp basis match those calculated in the x/y basis
-    '''
-    # parameters of sample and source
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00 + 1e-4* 1.0j
-    n_particle = 1.59 + 1e-4 * 1.0j
+    # y-polarized light
+    assert_weights(weights(mie.Y_POLARIZED)[..., 0], sin2)
+    assert_weights(weights(mie.Y_POLARIZED)[..., 1], cos2)
+
+    # weights should sum to 1 for elliptically polarized light
+    assert_weights(weights((0.3 - 0.2j, 1.1 + 0.4j)).sum(axis=-1), 1)
+
+    # unpolarized and circularly polarized light are split equally between
+    # the two polarizations at all phi
+    assert_weights(weights(mie.UNPOLARIZED), 0.5)
+    assert_weights(weights((1, 1j)), 0.5)
+
+    # test that the default is unpolarized light
+    assert_equal(mie.calc_ang_scat(m, x, thetas, phis=phis),
+                 mie.calc_ang_scat(m, x, thetas, phis=phis,
+                                   polarization=mie.UNPOLARIZED))
+
+
+def test_calc_ang_scat_without_phis():
+    """Test that without phis, calc_ang_scat() gives the components of the
+    scattered intensity in the x-z plane (phi = 0)
+
+    """
+    m, x = mie_sphere()
+    thetas = np.linspace(0, np.pi, 7)
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, thetas)
+    zero = np.zeros_like(thetas)[np.newaxis]
+
+    # for x-polarized light, all of the scattered light should be polarized
+    # parallel to the scattering plane
+    assert_equal(mie.calc_ang_scat(m, x, thetas, polarization=mie.X_POLARIZED),
+                 np.stack([np.abs(S2)**2, zero], axis=-1))
+    # for y-polarized light, all of the scattered light should be polarized
+    # perpendicular to the scattering plane
+    assert_equal(mie.calc_ang_scat(m, x, thetas, polarization=mie.Y_POLARIZED),
+                 np.stack([zero, np.abs(S1)**2], axis=-1))
+    # for unpolarized light, half the incident intensity should be in each
+    # polarization (the default is unpolarized light)
+    assert_equal(mie.calc_ang_scat(m, x, thetas),
+                 np.stack([np.abs(S2)**2, np.abs(S1)**2], axis=-1) / 2)
+
+    # should get same results when explicitly specifying phi = 0
+    phis = np.array([0.0])
+    for polarization in [mie.X_POLARIZED, (1, 1j), mie.UNPOLARIZED]:
+        assert_equal(mie.calc_ang_scat(m, x, thetas,
+                                       polarization=polarization),
+                     mie.calc_ang_scat(m, x, thetas, phis=phis,
+                                       polarization=polarization)[..., 0, :])
+
+
+def test_calc_ang_scat_phi_broadcasting():
+    """Test that calc_ang_scat() broadcasts over wavelength, with azimuthal
+    angles that depend on wavelength
+
+    """
+    wavelen = Quantity(np.array([400.0, 500.0, 600.0]), 'nm')
+    radius = Quantity('0.25 um')
+    # index_ratio() returns shape (1, 1); make same for each wavelength
+    m = index_ratio(1.59 + 1e-4j, 1.00).repeat(3, axis=0)
+    x = size_parameter(wavelen, 1.00, radius)
+    thetas = np.linspace(0, np.pi, 11)
+    # different set of phis for each wavelength
+    phis = np.linspace(0, 2*np.pi, 7) + np.array([[0.0], [0.1], [0.2]])
+
+    result = mie.calc_ang_scat(m, x, thetas, phis=phis,
+                               polarization=mie.X_POLARIZED)
+    assert result.shape == (3, thetas.size, 7, 2)
+
+    # test that vectorized results match those of loop
+    for i in range(3):
+        # [[i]] preserves the wavelength dimension
+        result_i = mie.calc_ang_scat(m[[i]], x[[i]], thetas, phis=phis[i],
+                                     polarization=mie.X_POLARIZED)
+        assert_equal(result[[i]], result_i)
+
+
+@pytest.mark.parametrize("polarization",
+                         [mie.X_POLARIZED, mie.Y_POLARIZED, (1, 1j),
+                          mie.UNPOLARIZED],
+                         ids=["x", "y", "circular", "unpolarized"])
+def test_integrate_intensity_polarization(polarization):
+    """Test that integrating the intensity as a function of theta and phi
+    gives the scattering cross section for unpolarized light. The scattering
+    cross section of a sphere does not depend on the polarization of the
+    incident light.
+
+    """
+    m, x = mie_sphere()
     thetas = np.linspace(0, np.pi, 500)
-    phis = np.linspace(0, 2*np.pi, 550)
+    phis = np.linspace(0, 2*np.pi, 101)
 
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-    k = 2*np.pi*n_matrix/wavelen
-    distance = Quantity(10000.0,'nm')
-    kd = (k*distance).to("").magnitude
+    intensity = mie.calc_ang_scat(m, x, thetas)
+    cscat_unpolarized = mie.integrate_intensity(intensity, thetas,
+                                                polarization=mie.UNPOLARIZED)
 
-    # calculate the differential scattered intensities
-    I_xy = mie.calc_ang_scat(m, x, thetas, kd=kd, phis=phis)
-    I_parperp = mie.calc_ang_scat(m, x, thetas, kd=kd)
+    intensity_2d = mie.calc_ang_scat(m, x, thetas, phis=phis,
+                                     polarization=polarization)
+    cscat = mie.integrate_intensity(intensity_2d, thetas, phis=phis,
+                                    polarization=polarization)
 
-    # integrate the differential scattered intensities
-    cscat_xy = mie.integrate_intensity(I_xy, thetas, kd, phis=phis)[..., -1]
-    cscat_xy_dimensional = (cscat_xy/np.abs(k)**2).to("nm^2")
+    # Because both integrations use the same quadrature in theta, and the
+    # trapezoidal rule integrates cos^2(phi) and sin^2(phi) over a full period
+    # exactly, the results should agree to within roundoff (largest error is
+    # 4e-16)
+    assert_allclose(cscat, cscat_unpolarized, rtol=1e-14)
 
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_xy_old = Quantity(6010696.7108612377, "nm^2")
-    assert_allclose(cscat_xy_dimensional.magnitude, cscat_xy_old.magnitude)
 
-    cscat_parperp = mie.integrate_intensity(I_parperp, thetas, kd=kd)[..., -1]
+def test_integrate_intensity_partial_phi():
+    """Test that integrating the intensity for unpolarized light over part of
+    the azimuthal range gives the corresponding fraction of the integral over
+    the full range (intensity for unpolarized light does not depend on phi).
 
-    # check that the integrated cross sections are equal to within rounding
-    # error
-    assert_allclose(cscat_xy, cscat_parperp, rtol=1e-14)
+    """
+    m, x = mie_sphere()
+    thetas = np.linspace(0, np.pi, 500)
+    intensity = mie.calc_ang_scat(m, x, thetas)
 
-def test_value_errors():
-    '''
-    test the errors related to incorrect input
-    '''
+    full = mie.integrate_intensity(intensity, thetas,
+                                   polarization=mie.UNPOLARIZED)
+    # the integrals of cos^2(phi) and sin^2(phi) over this range differ, so the
+    # test fails if the parallel and perpendicular intensities are weighted as
+    # for polarized light
+    phi_min, phi_max = 0, np.pi/3
+    partial = mie.integrate_intensity(intensity, thetas,
+                                      polarization=mie.UNPOLARIZED,
+                                      phi_min=phi_min,
+                                      phi_max=phi_max)
 
-    # parameters of sample and source
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00 + 1e-4* 1.0j
-    n_particle = 1.59 + 1e-4 * 1.0j
-    thetas = np.linspace(np.pi/2, np.pi, 4)
-    phis = np.linspace(0, 2*np.pi, 3)
+    # only roundoff errors should be present, since quadrature is the same in
+    # both calls
+    assert_allclose(partial, full * (phi_max - phi_min)/(2*np.pi), rtol=1e-14)
 
-    # parameters for calculating scattering
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-    k = 2*np.pi*n_matrix/wavelen
-    distance = Quantity(10000.0,'nm')
-    kd = (k*distance).to("").magnitude
+    # Test that numerical integration over phi gives the same result. Because
+    # the trapezoidal rule is exact for an intensity that does not depend on
+    # phi, two values of phi suffice
+    phis = np.array([phi_min, phi_max])
+    intensity_2d = mie.calc_ang_scat(m, x, thetas, phis=phis)
+    partial_2d = mie.integrate_intensity(intensity_2d, thetas, phis=phis,
+                                         polarization=mie.UNPOLARIZED)
+    assert_allclose(partial_2d, partial, rtol=1e-14)
 
+
+def test_polarization_errors():
+    """Test that calc_ang_scat() and integrate_intensity() raise exceptions
+    for invalid polarization states, and that integrate_intensity() raises
+    exceptions for intensities that cannot be integrated correctly
+
+    """
+    m, x = mie_sphere()
+    thetas = np.linspace(0, np.pi, 19)
+    phis = np.linspace(0, 2*np.pi, 13)
+    intensity = mie.calc_ang_scat(m, x, thetas)
+    intensity_2d = mie.calc_ang_scat(m, x, thetas, phis=phis)
+
+    # polarization is not given
+    with pytest.raises(TypeError):
+        mie.integrate_intensity(intensity, thetas)
+
+    # polarization states that aren't Jones vectors or aren't normalizable
+    for polarization in ["polarized", (1, 0, 0), 1.0, (0, 0), (0j, 0j)]:
+        with pytest.raises(ValueError):
+            mie.integrate_intensity(intensity, thetas,
+                                    polarization=polarization)
+        with pytest.raises(ValueError):
+            mie.calc_ang_scat(m, x, thetas, polarization=polarization)
+
+    # dscat does not contain dependence on phi when polarization is specified
     with pytest.raises(ValueError):
-        # try to calculate near field in cartesian
-        _ = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                    near_field=True)
-        # calculate the differential scattered intensities
-    I_xy = mie.diff_scat_intensity(m, x, thetas, kd, phis=phis,
-                                   near_field=False)
+        mie.integrate_intensity(intensity, thetas,
+                                polarization=mie.X_POLARIZED)
 
-    _ = mie.diff_scat_intensity(m, x, thetas, kd, near_field=True)
+    # shapes don't match
+    with pytest.raises(ValueError):
+        mie.integrate_intensity(intensity_2d, thetas,
+                                polarization=mie.UNPOLARIZED)
+    with pytest.raises(ValueError):
+        mie.integrate_intensity(intensity, thetas, phis=phis,
+                                polarization=mie.X_POLARIZED)
 
 
 def test_dwell_time_and_energy():
@@ -1051,8 +1168,7 @@ def test_wiscombe(m_w, x, qext_w, qsca_w, g_w, S1_0_w, S1_180_w):
 
     qsca, qext, _ = mie.calc_efficiencies(m, x)
     g = mie.calc_g(m, x)
-    S1, S2, _, _ = mie.amplitude_scattering_matrix(m, x,
-                                                   np.array([0, np.pi]))
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0, np.pi]))
     S1 = S1.squeeze()
     S2 = S2.squeeze()
 
