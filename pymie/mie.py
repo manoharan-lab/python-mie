@@ -98,7 +98,7 @@ Some notes on array dimensions and broadcasting:
     between, for example, single-wavelength and multi-wavelength calculations.
 
 -   Output shapes are as follows.  [] indicates optional
-        scat. coefficients:    (..., n_max, num_polarizations)
+        scat. coefficients:    (2, ..., n_max)
         diff. cross-secs:      (..., num_thetas, [num_phis], num_polarizations)
         integrated cross-secs: (...,)
         scat. matrix elements: (..., num_thetas)
@@ -212,6 +212,28 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     where E_x and E_y are the lab-frame components (see Bohren and Huffman [1]_
     p. 62).
 
+    The two components are the intensities that a detector at (theta, phi)
+    would measure through an analyzer oriented parallel or perpendicular to the
+    scattering plane. In a goniometer with a horizontal scattering plane, these
+    are the H and V channels. Because S3 = S4 = 0 for a sphere, light polarized
+    parallel or perpendicular to the scattering plane keeps its polarization:
+    the cross-polarized intensities HV and VH are zero, the co-polarized
+    intensity HH = |S2|^2 is obtained by setting polarization=X_POLARIZED
+    (without phis), and the other co-polarized intensity VV = |S1|^2 is
+    obtained by setting polarization=Y_POLARIZED (without phis).
+
+    Specifying phis is equivalent to fixing the scattering plane and rotating
+    the incident polarization (for example, with a half-wave plate) so that it
+    makes an angle phi with the plane. The components are then the H and V
+    intensities for that incident polarization. They don't correspond to
+    co-polarized or cross-polarized intensities unless the incident light is
+    polarized parallel or perpendicular to the scattering plane. So this
+    function will not give you co- and cross-polarized intensities relative to
+    an incident polarization at another angle; those depend on the relative
+    phase of S1 and S2. If your goal is calculating co- and cross-polarized
+    intensities for different phi, use `amplitude_scattering_matrix()` to get
+    the complex values of S1 and S2.
+
     For unpolarized light, the scattered intensity in the parallel channel is
     |S2|^2/2 and in the perpendicular channel is |S1|^2/2, both of which are
     independent of phi. This is because at each phi, half the incident
@@ -219,12 +241,6 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     perpendicular. Circularly polarized light gives the same intensities as
     unpolarized light; the two differ only in the polarization state of the
     scattered light.
-
-    To recover |S2|^2 and |S1|^2, the intensities for incident light polarized
-    parallel and perpendicular to the scattering plane, use
-    polarization=X_POLARIZED and polarization=Y_POLARIZED without phis.
-    Alternatively, calculate these from the results of
-    `amplitude_scattering_matrix()`.
 
     These intensities are technically "unitless." The intensities would get
     their units from the E_n term in the fields, which gets its units from an
