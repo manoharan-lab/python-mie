@@ -962,6 +962,32 @@ def test_calc_ang_scat_without_phis():
                                        polarization=polarization)[..., 0, :])
 
 
+def test_calc_ang_scat_phi_broadcasting():
+    """Test that calc_ang_scat() broadcasts over wavelength, with azimuthal
+    angles that depend on wavelength
+
+    """
+    wavelen = Quantity(np.array([400.0, 500.0, 600.0]), 'nm')
+    radius = Quantity('0.25 um')
+    # index_ratio() returns shape (1, 1); make same for each wavelength
+    m = index_ratio(1.59 + 1e-4j, 1.00).repeat(3, axis=0)
+    x = size_parameter(wavelen, 1.00, radius)
+    thetas = np.linspace(0, np.pi, 11)
+    # different set of phis for each wavelength
+    phis = np.linspace(0, 2*np.pi, 7) + np.array([[0.0], [0.1], [0.2]])
+
+    result = mie.calc_ang_scat(m, x, thetas, phis=phis,
+                               polarization=mie.X_POLARIZED)
+    assert result.shape == (3, thetas.size, 7, 2)
+
+    # test that vectorized results match those of loop
+    for i in range(3):
+        # [[i]] preserves the wavelength dimension
+        result_i = mie.calc_ang_scat(m[[i]], x[[i]], thetas, phis=phis[i],
+                                     polarization=mie.X_POLARIZED)
+        assert_equal(result[[i]], result_i)
+
+
 @pytest.mark.parametrize("polarization",
                          [mie.X_POLARIZED, mie.Y_POLARIZED, (1, 1j),
                           mie.UNPOLARIZED],
@@ -999,10 +1025,7 @@ def test_integrate_intensity_partial_phi():
     the full range (intensity for unpolarized light does not depend on phi).
 
     """
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    m = index_ratio(1.59 + 1e-4j, 1.00)
-    x = size_parameter(wavelen, 1.00, radius)
+    m, x = mie_sphere()
     thetas = np.linspace(0, np.pi, 500)
     intensity = mie.calc_ang_scat(m, x, thetas)
 
@@ -1021,16 +1044,23 @@ def test_integrate_intensity_partial_phi():
     # both calls
     assert_allclose(partial, full * (phi_max - phi_min)/(2*np.pi), rtol=1e-14)
 
+    # Test that numerical integration over phi gives the same result. Because
+    # the trapezoidal rule is exact for an intensity that does not depend on
+    # phi, two values of phi suffice
+    phis = np.array([phi_min, phi_max])
+    intensity_2d = mie.calc_ang_scat(m, x, thetas, phis=phis)
+    partial_2d = mie.integrate_intensity(intensity_2d, thetas, phis=phis,
+                                         polarization=mie.UNPOLARIZED)
+    assert_allclose(partial_2d, partial, rtol=1e-14)
 
-def test_integrate_intensity_errors():
-    """Test that integrate_intensity() raises exceptions for polarization
-    states and intensities that cannot be integrated correctly
+
+def test_polarization_errors():
+    """Test that calc_ang_scat() and integrate_intensity() raise exceptions
+    for invalid polarization states, and that integrate_intensity() raises
+    exceptions for intensities that cannot be integrated correctly
 
     """
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    m = index_ratio(1.59 + 1e-4j, 1.00)
-    x = size_parameter(wavelen, 1.00, radius)
+    m, x = mie_sphere()
     thetas = np.linspace(0, np.pi, 19)
     phis = np.linspace(0, 2*np.pi, 13)
     intensity = mie.calc_ang_scat(m, x, thetas)
@@ -1045,6 +1075,8 @@ def test_integrate_intensity_errors():
         with pytest.raises(ValueError):
             mie.integrate_intensity(intensity, thetas,
                                     polarization=polarization)
+        with pytest.raises(ValueError):
+            mie.calc_ang_scat(m, x, thetas, polarization=polarization)
 
     # dscat does not contain dependence on phi when polarization is specified
     with pytest.raises(ValueError):
