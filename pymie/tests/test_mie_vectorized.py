@@ -142,8 +142,8 @@ class TestVectorizedSpecialFuncs():
     tests of vectorization are as follows:
 
     riccati_psi_xi() :
-        not tested in this class, but tested implicitly in
-        `test_vectorized_scatcoeffs()`
+        tested implicitly in `test_vectorized_scatcoeffs()`; behavior at
+        orders far above |x| tested by `test_riccati_psi_xi_high_orders()`
     lentz_dn1() :
         tested by `test_lentz_dn1()`
     dn_1_down() :
@@ -360,7 +360,9 @@ class TestVectorizedInternalFunctions():
     _multilayer_h() :
         tested implicitly by `test_vectorized_scatcoeffs()`
     _internal_coeffs() :
-        tested by `test_vectorized_internal_coeffs()`
+        tested by `test_vectorized_internal_coeffs()`; calculation for small
+        and large spheres together tested by
+        `test_internal_coeffs_small_and_large_spheres()`
     _trans_coeffs() :
         * vectorization not yet tested
     _time_coeffs() :
@@ -473,6 +475,37 @@ class TestVectorizedInternalFunctions():
             coeffs_loop = np.concatenate(coeffs_loop, axis=1)
 
             assert_equal(coeffs, coeffs_loop)
+
+    @pytest.mark.parametrize("m, x",
+                             [([[1.2], [1.2]], [[0.35], [120.0]]),
+                              ([[1.2 + 0.01j], [1.2 + 0.01j]],
+                               [[0.35 + 1e-3j], [120.0 + 0.3j]])])
+    def test_internal_coeffs_small_and_large_spheres(self, m, x):
+        """Tests that the internal coefficients for a small sphere are finite
+        and do not change when it is calculated together with a much larger
+        sphere, in nonabsorbing and absorbing media.
+
+        In a vectorized calculation, the highest order is set by the larger
+        sphere. For the smaller sphere, the Riccati-Bessel function xi_n then
+        overflows at the highest orders, which makes the scattering
+        coefficients NaN unless the overflow is handled (see
+        `TestVectorizedUserFunctions.test_small_and_large_spheres()`). The
+        internal coefficients are calculated from logarithmic derivatives and
+        ratios of Riccati-Bessel functions that do not overflow, so they
+        should not be affected.
+
+        """
+        m = np.array(m)
+        x = np.array(x)
+        coeffs = mie._internal_coeffs(m, x, mie._nstop(np.abs(x).max()))
+        assert np.all(np.isfinite(coeffs))
+
+        # up to the small sphere's own nstop, the coefficients should be the
+        # same as when it is calculated alone, to within roundoff
+        nstop_small = mie._nstop(np.abs(x[0]).max())
+        coeffs_small = mie._internal_coeffs(m[[0]], x[[0]], nstop_small)
+        assert_allclose(coeffs[:, 0, :nstop_small], coeffs_small[:, 0],
+                        rtol=1e-14)
 
     @pytest.mark.parametrize("n_matrix",
                              [1.33, pytest.param(1.33+0.001j),
@@ -920,8 +953,6 @@ class TestVectorizedUserFunctions():
         iparperp_loop = np.concatenate(iparperp_loop, axis=0)
         assert_equal(form_factor, iparperp_loop)
 
-    @pytest.mark.xfail(strict=True, reason="overflow in riccati_psi_xi "
-                                           "not corrected")
     @pytest.mark.parametrize("m, x",
                              [([[1.2], [1.2]], [[0.35], [120.0]]),
                               ([[1.2 + 0.01j], [1.2 + 0.01j]],
@@ -965,8 +996,6 @@ class TestVectorizedUserFunctions():
             assert_allclose(c[0], c_small[0], rtol=rtol)
 
 
-@pytest.mark.xfail(strict=True, reason="overflow in riccati_psi_xi "
-                                       "for large range of sizes")
 def test_riccati_psi_xi_high_orders():
     """Tests that psi_n is zero, rather than NaN, at orders where |xi_n|
     exceeds the largest floating-point number. This happens when a small

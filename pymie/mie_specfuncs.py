@@ -89,6 +89,13 @@ def riccati_psi_xi(x, nstop):
     psi_0(x) = sin(x) but these approaches are not accurate near zeros of
     sin(x).
 
+    For orders far above |x|, |xi_n| can exceed the largest floating-point
+    number (about 1.8e308). This can happen in a vectorized calculation, where
+    nstop is set by the largest element of x. xi_n is then returned as inf or
+    NaN (the recurrence gives inf - inf at the next order). Because
+    |psi_n xi_n| is approximately |x|/(2n+1) at orders far above |x|, |psi_n|
+    is then below about 1e-308, and it is returned as zero.
+
     Parameters
     ----------
     x : float, complex, or array-like
@@ -138,8 +145,10 @@ def riccati_psi_xi(x, nstop):
     xi = np.empty(x.shape + (nstop + 2,), dtype=complex)
     xi[..., 0] = -1j * np.exp(1j*x)
     xi[..., 1] = -np.exp(1j*x) * (1 + 1j/x)
-    for n in range(1, nstop + 1):
-        xi[..., n+1] = (2*n + 1)/x * xi[..., n] - xi[..., n-1]
+    # xi_n can overflow for orders far above |x| (see docstring)
+    with np.errstate(over="ignore", invalid="ignore"):
+        for n in range(1, nstop + 1):
+            xi[..., n+1] = (2*n + 1)/x * xi[..., n] - xi[..., n-1]
 
     # psi_n for n = 0, ..., n_intermediate, where n_intermediate <= |x|, by
     # upward recurrence starting from
@@ -177,8 +186,12 @@ def riccati_psi_xi(x, nstop):
         ratio = 1 / ((2*n + 1)/x - ratio)
         r[..., n] = ratio
 
-    # recover psi_n for n = 0, ..., nstop from the Wronskian-based relation
-    psi_down = -1j / (xi[..., 1:] - r[..., 1:] * xi[..., :-1])
+    # recover psi_n for n = 0, ..., nstop from the Wronskian-based relation.
+    # Where xi_{n+1} is not finite, |psi_n| is below about 1e-308 (see
+    # docstring), so we set it to zero.
+    with np.errstate(invalid="ignore"):
+        psi_down = -1j / (xi[..., 1:] - r[..., 1:] * xi[..., :-1])
+    psi_down = np.where(np.isfinite(xi[..., 1:]), psi_down, 0)
     if not np.iscomplexobj(x):
         # discard imaginary part because psi(x) should be real for real x
         psi_down = psi_down.real

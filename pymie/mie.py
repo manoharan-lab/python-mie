@@ -112,11 +112,14 @@ Some notes on array dimensions and broadcasting:
     largest value of x in the array of size parameters. Therefore, in
     calculations over a wide range of size parameters, the coefficients
     corresponding to every size parameter are expanded to the same (large)
-    order -- which is not only inefficient, but can also lead to numerical
-    instabilities for small x's in the size parameter array. One way around
-    this limitation would be to use ragged arrays when expanding x to (...,
-    n_max), but doing this efficiently would require installing an extension to
-    numpy like Awkward Array.
+    order, which is inefficient. For small x, the Riccati-Bessel function
+    xi_n then overflows at the highest orders. The scattering coefficients
+    at those orders are set to zero, which is the correctly rounded value
+    (see `_scatcoeffs()`), so the results are the same as when each size
+    parameter is calculated separately. One way to avoid the inefficiency
+    would be to use ragged arrays when expanding x to (..., n_max), but
+    doing this efficiently would require installing an extension to numpy
+    like Awkward Array.
 
 References
 ----------
@@ -831,9 +834,22 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     fa = ha[..., 1:]/m_outer + n_over_x
     fb = hb[..., 1:]*m_outer + n_over_x
 
+    # In a vectorized calculation, nstop is set by the largest x. For a much
+    # smaller x, xi_n can overflow at orders far above that element's own
+    # nstop (see `mie_specfuncs.riccati_psi_xi()`), so that the denominators
+    # below are not finite. At those orders |a_n| and |b_n| are of order
+    # |psi_n/xi_n|, which is below about 1e-600, far smaller than the
+    # smallest floating-point number, so we set them to zero
+    with np.errstate(over="ignore", invalid="ignore"):
+        denominator_a = fa*xi_n - xi_nm1
+        denominator_b = fb*xi_n - xi_nm1
+        an = np.where(np.isfinite(denominator_a),
+                      (fa*psi_n - psi_nm1) / denominator_a, 0)
+        bn = np.where(np.isfinite(denominator_b),
+                      (fb*psi_n - psi_nm1) / denominator_b, 0)
+
     # coefficient array has shape (2, ..., nstop)
-    return np.array([(fa*psi_n - psi_nm1) / (fa*xi_n - xi_nm1),
-                     (fb*psi_n - psi_nm1) / (fb*xi_n - xi_nm1)])
+    return np.array([an, bn])
 
 
 def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
