@@ -919,3 +919,72 @@ class TestVectorizedUserFunctions():
         # concatenate along wavelength axis
         iparperp_loop = np.concatenate(iparperp_loop, axis=0)
         assert_equal(form_factor, iparperp_loop)
+
+    @pytest.mark.xfail(strict=True, reason="overflow in riccati_psi_xi "
+                                           "not corrected")
+    @pytest.mark.parametrize("m, x",
+                             [([[1.2], [1.2]], [[0.35], [120.0]]),
+                              ([[1.2 + 0.01j], [1.2 + 0.01j]],
+                               [[0.35 + 1e-3j], [120.0 + 0.3j]]),
+                              ([[1.5, 1.2], [1.5, 1.2]],
+                               [[0.2, 0.35], [100.0, 120.0]])])
+    def test_small_and_large_spheres(self, m, x):
+        """Tests that results for a small sphere do not change when it is
+        calculated together with a much larger sphere, for homogeneous and
+        layered spheres in nonabsorbing and absorbing media.
+
+        In a vectorized calculation, the highest order is set by the larger
+        sphere. For the smaller sphere, xi_n then overflows at the highest
+        orders, and the scattering coefficients a_n and b_n, which are ratios
+        involving xi_n, would be inf/inf = NaN. At those orders the true
+        magnitudes of a_n and b_n are of order |psi_n/xi_n|, which is below
+        about 1e-600, so the coefficients should be set to zero, the correctly
+        rounded value. The amplitudes, intensities, and cross sections for the
+        small sphere should then be the same as when it is calculated alone.
+
+        """
+        m = np.array(m)
+        x = np.array(x)
+
+        # Results should agree to within roundoff; orders included because of
+        # the presence of the larger sphere contribute far less than roundoff
+        # to the results for the smaller sphere.
+        rtol = 1e-14
+        S = np.array(mie.amplitude_scattering_matrix(m, x, self.angles))
+        S_small = np.array(mie.amplitude_scattering_matrix(m[[0]], x[[0]],
+                                                           self.angles))
+        assert_allclose(S[:, 0], S_small[:, 0], rtol=rtol)
+
+        ang_scat = mie.calc_ang_scat(m, x, self.angles)
+        ang_scat_small = mie.calc_ang_scat(m[[0]], x[[0]], self.angles)
+        assert_allclose(ang_scat[0], ang_scat_small[0], rtol=rtol)
+
+        cross_sections = mie.calc_cross_sections(m, x)
+        cross_sections_small = mie.calc_cross_sections(m[[0]], x[[0]])
+        for c, c_small in zip(cross_sections, cross_sections_small):
+            assert_allclose(c[0], c_small[0], rtol=rtol)
+
+
+@pytest.mark.xfail(strict=True, reason="overflow in riccati_psi_xi "
+                                       "for large range of sizes")
+def test_riccati_psi_xi_high_orders():
+    """Tests that psi_n is zero, rather than NaN, at orders where |xi_n|
+    exceeds the largest floating-point number. This happens when a small
+    size parameter is calculated together with a much larger one, which
+    sets the highest order. Because |psi_n xi_n| is approximately |x|/(2n+1)
+    at orders far above |x|, |psi_n| is then below about 1e-308.
+
+    """
+    x = np.array([0.35, 120.0])
+    nstop = mie._nstop(x.max())
+    psi, xi = mie_specfuncs.riccati_psi_xi(x, nstop)
+
+    # for x = 0.35, xi_n exceeds the floating-point range above n = 126
+    overflow = ~np.isfinite(xi[0])
+    assert np.any(overflow)
+    assert_equal(psi[0][overflow], 0)
+    assert np.all(np.isfinite(psi))
+    assert np.all(np.isfinite(xi[1]))
+    # where xi_n is well within the floating-point range, psi_n should be
+    # nonzero
+    assert np.all(psi[0][np.abs(xi[0]) < 1e290] != 0)
