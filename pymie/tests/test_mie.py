@@ -388,56 +388,40 @@ def test_multilayer_absorbing_spheres():
                               cross_sections_multi_imag[4])
 
 
-@pytest.mark.parametrize("n_particle", [1.59, 1.59 + 0.01j])
-def test_cross_section_Fu(n_particle):
-    """Tests that the Fu cross sections match the Mie cross sections when there
-    is no absorption in the medium, for nonabsorbing and absorbing particles.
+@pytest.mark.parametrize("method", ["fu", "sudiarta"])
+@pytest.mark.parametrize("n_particle, n_matrix, wavelen, radius", [
+    (1.59, 1.33, Quantity('500.0 nm'), Quantity('200.0 nm')),
+    (1.59 + 0.01j, 1.33, Quantity('500.0 nm'), Quantity('200.0 nm')),
+    (1.5 + 0.01j, 1.0, Quantity('400.0 nm'), Quantity('150.0 nm'))],
+    ids=lambda value: (f"{value.to('nm').magnitude:g}nm"
+                       if isinstance(value, Quantity) else None))
+def test_cross_sections_fu_sudiarta_nonabsorbing_medium(method, n_particle,
+                                                        n_matrix, wavelen,
+                                                        radius):
+    """Tests that the Fu and Sudiarta cross sections match the Mie cross
+    sections when there is no absorption in the medium, for nonabsorbing and
+    absorbing particles.
+
     """
-    wavelen = Quantity('500.0 nm')
-    radius = Quantity('200.0 nm')
-    n_matrix = 1.33
     m = index_ratio(n_particle, n_matrix)
     x = size_parameter(wavelen, n_matrix, radius)
     cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
 
     nstop = mie._nstop(x)
     coeffs = mie._scatcoeffs(m, x, nstop)
-    internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cross_sections_fu = mie._cross_sections_complex_medium_fu(
-        *coeffs, *internal_coeffs, m, x)
+    if method == "fu":
+        internal_coeffs = mie._internal_coeffs(m, x, nstop)
+        cross_sections = mie._cross_sections_complex_medium_fu(
+            *coeffs, *internal_coeffs, m, x)
+    else:
+        cross_sections = mie._cross_sections_complex_medium_sudiarta(
+            *coeffs, x)
 
-    # The Fu cross sections are calculated from different sums than the Mie
-    # cross sections, so they agree only to within rounding error accumulated
-    # over the sums. The absorption cross section of a nonabsorbing particle
-    # is zero, so we also set an absolute tolerance relative to cext.
-    assert_allclose(cross_sections_fu, (cscat, cext, cabs), rtol=1e-13,
-                    atol=1e-13*cext.item())
-
-
-@pytest.mark.parametrize("n_particle", [1.59, 1.59 + 0.01j])
-def test_cross_section_Sudiarta(n_particle):
-    """Tests that the Sudiarta cross sections match the Mie cross sections when
-    there is no absorption in the medium, for nonabsorbing and absorbing
-    particles.
-    """
-    wavelen = Quantity('500.0 nm')
-    radius = Quantity('200.0 nm')
-    n_matrix = 1.33
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-    cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
-
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
-    cross_sections_sudiarta = mie._cross_sections_complex_medium_sudiarta(
-        *coeffs, x)
-
-    # The Sudiarta cross sections are calculated from different sums than the
-    # Mie cross sections, so they agree only to within rounding error
-    # accumulated over the sums. The absorption cross section of a
-    # nonabsorbing particle is zero, so we also set an absolute tolerance
-    # relative to cext.
-    assert_allclose(cross_sections_sudiarta, (cscat, cext, cabs), rtol=1e-13,
+    # The Fu and Sudiarta cross sections are calculated from different sums
+    # than the Mie cross sections, so they agree only to within rounding error
+    # accumulated over the sums. The absorption cross section of a nonabsorbing
+    # particle is zero, so we also set an absolute tolerance relative to cext.
+    assert_allclose(cross_sections, (cscat, cext, cabs), rtol=1e-13,
                     atol=1e-13*cext.item())
 
 
