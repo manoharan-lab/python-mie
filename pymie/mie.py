@@ -1212,27 +1212,24 @@ def _cross_sections_complex_medium_fu(al, bl, cl, dl, m, x):
     prefactor = ((2*l + 1) * np.pi
                  / (x.real * _incident_power_factor(2*x.imag)))
 
-    # calculate the scattering cross section
+    # calculate the scattering cross section, using the recurrence
+    # xi'_l = xi_{l-1} - l xi_l/x (B&H eq. 4.88) for the derivative
     _, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
-    xishift = _shift_and_pad(xi)
+    xideriv = xi[..., :-1] - l*xi[..., 1:]/x
     xi = xi[..., 1:]
-    xishift = xishift[..., 1:]
 
-    bn = (np.abs(al)**2 * (xishift - l*xi/x) * np.conj(xi) -
-          np.abs(bl)**2 * xi *
-          np.conj(xishift -  l*xi/x)) * np.conj(x)
+    bn = (np.abs(al)**2 * xideriv * np.conj(xi) -
+          np.abs(bl)**2 * xi * np.conj(xideriv)) * np.conj(x)
     cscat = np.sum(prefactor * bn.imag, axis=-1)
 
     # calculate the absorption cross section from the internal fields
     x_scatterer = m * x
     psi, _ = mie_specfuncs.riccati_psi_xi(x_scatterer, lmax)
-    psishift = _shift_and_pad(psi)
+    psideriv = psi[..., :-1] - l*psi[..., 1:]/x_scatterer
     psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
 
-    an = (np.abs(cl)**2 * psi * np.conj(psishift - l*psi/x_scatterer) -
-          np.abs(dl)**2 * (psishift - l*psi/x_scatterer)*
-          np.conj(psi)) * np.conj(x) / m
+    an = (np.abs(cl)**2 * psi * np.conj(psideriv) -
+          np.abs(dl)**2 * psideriv * np.conj(psi)) * np.conj(x) / m
     cabs = np.sum(prefactor * an.imag, axis=-1)
 
     return cscat, cscat + cabs, cabs
@@ -1286,17 +1283,13 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x):
     prefactor = ((2*l + 1) * np.pi * np.conj(x)
                  / (x.real * _incident_power_factor(2*x.imag)))
 
+    # derivatives from the recurrence psi'_l = psi_{l-1} - l psi_l/x
+    # (B&H eq. 4.88), and the same for xi
     psi, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
-
-    xishift = _shift_and_pad(xi)
+    xideriv = xi[..., :-1] - l*xi[..., 1:]/x
+    psideriv = psi[..., :-1] - l*psi[..., 1:]/x
     xi = xi[..., 1:]
-    xishift = xishift[..., 1:]
-    xideriv = xishift - l*xi/x
-
-    psishift = _shift_and_pad(psi)
     psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
-    psideriv = psishift - l*psi/x
 
     # calculate the scattering cross section from eq 5 of Sudiarta and Chylek
     term1 = (-1j * np.abs(al)**2 *xideriv * np.conj(xi) +
