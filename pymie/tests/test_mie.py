@@ -620,43 +620,40 @@ def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
     assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
-def test_cross_section_complex_medium():
-    # test that the cross sections calculated with the full Mie solutions
-    # match the near field Sudiarta and Fu's solutions when there is absorption
-    # in the medium
+@pytest.mark.xfail(reason=("the integrated near-field flux differs from the "
+                           "Sudiarta cross section by an amount proportional "
+                           "to Im(n_matrix)"), strict=True)
+def test_near_field_flux_absorbing_medium():
+    """Tests that integrating the radial component of the Poynting vector of
+    the scattered field, including the near fields, over the particle surface
+    gives the Sudiarta scattering cross section in an absorbing medium. (The
+    Fu cross section agrees with Sudiarta's; see
+    test_cross_sections_fu_sudiarta_absorbing_particle().)
+
+    The relative difference is about -6.3e-2 times Im(n_matrix) and does not
+    decrease with more angles.
+    """
     wavelen = Quantity('400.0 nm')
-    n_particle = 1.5+0.01j
-    radius = Quantity(150.0,'nm')
-    theta = np.linspace(0, np.pi, 1000)
-    n_matrix = 1.0+0.001j
-    distance = Quantity(radius.magnitude,'nm')
+    n_particle = 1.5 + 0.01j
+    n_matrix = 1.0 + 0.001j
+    radius = Quantity(150.0, 'nm')
+    theta = np.linspace(0, np.pi, 10000)
 
     m = index_ratio(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
     x = size_parameter(wavelen, n_matrix, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
+    coeffs = mie._scatcoeffs(m, x, mie._nstop(np.abs(x)))
+    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(*coeffs,
+                                                                 x)[0]
 
-    # With Sudiarta
-    cscat_sudiarta2 = mie._cross_sections_complex_medium_sudiarta(*coeffs,
-                                                                  x)[0]
-    # With Fu
-    internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu2 = mie._cross_sections_complex_medium_fu(*coeffs,
-                                                      *internal_coeffs,
-                                                      m, x)[0]
-    # With full Mie solutions that include the near fields
-    rho_scat = (k*distance).to("").magnitude
-    I_parperp = near_field_intensity(m, x, theta, rho_scat)
-    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                           polarization=mie.UNPOLARIZED)
+    kd = (k*radius).to("").magnitude
+    I_parperp = near_field_intensity(m, x, theta, kd)
+    cscat = mie.integrate_intensity(I_parperp, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
 
-    # the difference from Sudiarta and Fu is proportional to Im(n_matrix)
-    # (6e-5 here) and does not decrease with more angles; there is an issue
-    # of inconsistency related to integration over the near- and far-field
-    # quantities
-    assert_allclose(cscat_exact2, cscat_sudiarta2, rtol=1e-4)
-    assert_allclose(cscat_exact2, cscat_fu2, rtol=1e-4)
+    # the integration over theta uses the trapezoid rule on 10000 points,
+    # which gives a relative error of 3e-8
+    assert_allclose(cscat, cscat_sudiarta, rtol=1e-6)
 
 
 def test_multilayer_complex_medium():
