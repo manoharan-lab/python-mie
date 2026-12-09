@@ -519,84 +519,52 @@ class TestVectorizedInternalFunctions():
         solutions for the cross-sections in absorbing medium:
             mie._cross_sections_complex_medium_fu()
             mie._cross_sections_complex_medium_sudiarta()
-        Note that these functions should work properly only for non-layered
-        particles, but we test that the Sudiarta function runs anyway for
-        layered spheres (it will take the largest radius).
+
+        _cross_sections_complex_medium_fu() handles only non-layered
+        particles; _cross_sections_complex_medium_sudiarta() handles both
+        non-layered and layered particles, using the size parameter of the
+        outer layer when the particles are layered.
         """
         mxargs = self.mxargs.copy()
         mxargs['n_matrix'] = n_matrix
-        m, x, wavelen, radius, n_particle, n_matrix = \
-            mx(num_wavelen=num_wavelen, num_layer=num_layer, **mxargs,
-               return_all=True)
+        m, x = mx(num_wavelen=num_wavelen, num_layer=num_layer, **mxargs)
 
         m = np.atleast_1d(m)
         x = np.atleast_1d(x)
         nstop = mie._nstop(x.max())
 
         # Calculate coefficients. For the Fu solution, the internal
-        # coefficiences cl and dl are needed for the calculation of the
+        # coefficients cl and dl are needed for the calculation of the
         # absorption and extinction cross sections.
         al, bl = mie._scatcoeffs(m, x, nstop)
+        c_sudiarta = mie._cross_sections_complex_medium_sudiarta(al, bl, x)
         if num_layer == 1:
-            x_scat = size_parameter(wavelen, n_particle, radius)
             cl, dl = mie._internal_coeffs(m, x, nstop)
-            c_fu = mie._cross_sections_complex_medium_fu(al, bl, cl, dl,
-                                                         radius, n_particle,
-                                                         n_matrix, x_scat, x,
-                                                         wavelen)
+            c_fu = mie._cross_sections_complex_medium_fu(al, bl, cl, dl, m, x)
 
-        c_sudiarta = mie._cross_sections_complex_medium_sudiarta(al, bl,
-                                                                 x, radius)
-
-        c_sud_sca = np.zeros(num_wavelen)
-        c_sud_abs = np.zeros_like(c_sud_sca)
-        c_sud_ext = np.zeros_like(c_sud_sca)
-        c_fu_sca = np.zeros(num_wavelen)
-        c_fu_abs = np.zeros_like(c_fu_sca)
-        c_fu_ext = np.zeros_like(c_fu_sca)
-        wavelen = np.atleast_1d(wavelen)
+        # calculate one wavelength at a time
         al = np.reshape(al, (num_wavelen, al.shape[-1]))
         bl = np.reshape(bl, (num_wavelen, bl.shape[-1]))
+        c_sud_loop = np.array([
+            mie._cross_sections_complex_medium_sudiarta(al[i], bl[i], x[i])
+            for i in range(num_wavelen)])
+        # the loop calculations might differ at the 1e-15 level for Sudiarta
+        assert_allclose(np.reshape(c_sudiarta, (3, num_wavelen)),
+                        c_sud_loop.T, rtol=1e-15)
+
         if num_layer == 1:
             cl = np.reshape(cl, (num_wavelen, cl.shape[-1]))
             dl = np.reshape(dl, (num_wavelen, dl.shape[-1]))
-        for i in range(num_wavelen):
-            c_sud_loop = \
-                mie._cross_sections_complex_medium_sudiarta(al[i], bl[i], x[i],
-                                                            radius)
-            # squeeze the singleton wavelen dimension
-            c_sud_sca[i] = c_sud_loop[0].magnitude.squeeze()
-            c_sud_abs[i] = c_sud_loop[1].magnitude.squeeze()
-            c_sud_ext[i] = c_sud_loop[2].magnitude.squeeze()
-
-            x_scat = size_parameter(wavelen[i], n_particle[i], radius)
-            if num_layer == 1:
-                c_fu_loop = \
-                    mie._cross_sections_complex_medium_fu(al[i], bl[i], cl[i],
-                                                          dl[i], radius,
-                                                          n_particle[i],
-                                                          n_matrix,
-                                                          x_scat, x[i],
-                                                          wavelen[i])
-                c_fu_sca[i] = c_fu_loop[0].magnitude.squeeze()
-                c_fu_abs[i] = c_fu_loop[1].magnitude.squeeze()
-                c_fu_ext[i] = c_fu_loop[2].magnitude.squeeze()
-
-        # the loop calculations might differ at the 1e-15 level for Sudiarta
-        rtol = 1e-15
-        assert_allclose(c_sudiarta[0].magnitude, c_sud_sca, rtol=rtol)
-        assert_allclose(c_sudiarta[1].magnitude, c_sud_abs, rtol=rtol)
-        assert_allclose(c_sudiarta[2].magnitude, c_sud_ext, rtol=rtol)
-        if num_layer == 1:
-            assert_equal(c_fu[0].magnitude, c_fu_sca)
-            assert_equal(c_fu[1].magnitude, c_fu_abs)
-            assert_equal(c_fu[2].magnitude, c_fu_ext)
+            c_fu_loop = np.array([
+                mie._cross_sections_complex_medium_fu(al[i], bl[i], cl[i],
+                                                      dl[i], m[i], x[i])
+                for i in range(num_wavelen)])
+            assert_allclose(np.reshape(c_fu, (3, num_wavelen)), c_fu_loop.T,
+                            rtol=1e-15)
 
             # also check that the Fu and Sudiarta cross sections agree for both
             # real and complex matrix indices
-            for i in range(len(c_fu)):
-                assert_allclose(c_fu[i].magnitude, c_sudiarta[i].magnitude,
-                                rtol=1e-10)
+            assert_allclose(c_fu, c_sudiarta, rtol=1e-12)
 
     @pytest.mark.parametrize("num_wavelen,num_layer",
                              [(1, 1), (10, 1), (1, 5), (10, 5)])

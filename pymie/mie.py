@@ -1165,54 +1165,66 @@ def _incident_power_factor(u):
     return np.where(np.abs(u) < 1, series, closed)
 
 
-def _cross_sections_complex_medium_fu(al, bl, cl, dl, radius, n_particle,
-                                      n_medium, x_scatterer, x_medium,
-                                      wavelen):
-    '''
-    Calculates dimensional scattering, absorption, and extinction cross
+def _cross_sections_complex_medium_fu(al, bl, cl, dl, m, x):
+    """Calculates dimensionless scattering, extinction, and absorption cross
     sections for scatterers in an absorbing medium. This function does not
     handle multilayered particles.
 
-    al, bl: Mie scattering coefficients
-    cl, dl: Mie internal coefficients
-    radius: radius of the scatterer (Quantity in [length])
-    n_particle: refractive index of the scatterer
-    n_medium: refractive index of the medium in which scatterer is embedded
-    x_scatterer: size parameter using the particle's refractive index
-    x_medium: size parameter using the medium's refractive index
-    wavelen: wavelength of light in vacuum (Quantity in [length])
+    Parameters
+    ----------
+    al, bl : ndarray (complex), shape (..., nstop)
+        Mie scattering coefficients
+    cl, dl : ndarray (complex), shape (..., nstop)
+        Mie internal coefficients
+    m : ndarray, shape (..., 1)
+        complex relative refractive index (particle index divided by medium
+        index), with a last axis of length 1
+    x : ndarray, shape (..., 1)
+        size parameter (k times radius), using the medium's complex wavenumber
+        k, with a last axis of length 1
 
-    Reference
-    ---------
+    Returns
+    -------
+    cscat, cext, cabs : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, and absorption cross sections
+        (|k|^2 times the dimensional cross sections). Each has the shape of the
+        leading axes of m and x.
+
+    Notes
+    -----
+    The cross sections are calculated from the internal and scattered fields at
+    the particle surface, relative to the incident intensity averaged over the
+    illuminated hemisphere.
+
+    References
+    ----------
     Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
     in an absorbing medium". Applied Optics, 40, 9 (2001).
 
-    '''
-    # ensure broadcasting will work correctly by adding axis corresponding to
-    # order (l)
-    num_wavelen = np.atleast_1d(wavelen).shape[0]
-    wavelen = np.reshape(wavelen, (num_wavelen, 1))
-
-    eta = (4*np.pi*radius*n_medium.imag/wavelen).to("").magnitude
-    prefactor1 = wavelen / (2*np.pi*radius**2*n_medium.real
-                            * _incident_power_factor(eta))
-
+    """
+    # The efficiencies in Fu and Sun are sums of Im(... / k) for scattering
+    # and Im(... / (m k)) for absorption, multiplied by
+    # lambda / (2 pi a^2 Re(n_medium) F(2 Im(x))).  Multiplying the cross
+    # sections by |k|^2 = k conj(k) makes the radius and wavelength cancel.
+    # The last axis of m and x broadcasts against the order (l).
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
-    prefactor2 = (2. * l + 1.)[np.newaxis, ...]
+    prefactor = ((2*l + 1) * np.pi
+                 / (x.real * _incident_power_factor(2*x.imag)))
 
-    # calculate the scattering efficiency
-    _, xi = mie_specfuncs.riccati_psi_xi(x_medium, lmax)
+    # calculate the scattering cross section
+    _, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
     xishift = _shift_and_pad(xi)
     xi = xi[..., 1:]
     xishift = xishift[..., 1:]
 
-    bn = (np.abs(al)**2 * (xishift - l*xi/x_medium) * np.conj(xi) -
+    bn = (np.abs(al)**2 * (xishift - l*xi/x) * np.conj(xi) -
           np.abs(bl)**2 * xi *
-          np.conj(xishift -  l*xi/x_medium)) / (2*np.pi*n_medium/wavelen)
-    qscat = np.sum(prefactor1 * prefactor2 * bn.imag, axis=-1)
+          np.conj(xishift -  l*xi/x)) * np.conj(x)
+    cscat = np.sum(prefactor * bn.imag, axis=-1)
 
-    # calculate the absorption and extinction efficiencies
+    # calculate the absorption cross section from the internal fields
+    x_scatterer = m * x
     psi, _ = mie_specfuncs.riccati_psi_xi(x_scatterer, lmax)
     psishift = _shift_and_pad(psi)
     psi = psi[..., 1:]
@@ -1220,50 +1232,59 @@ def _cross_sections_complex_medium_fu(al, bl, cl, dl, radius, n_particle,
 
     an = (np.abs(cl)**2 * psi * np.conj(psishift - l*psi/x_scatterer) -
           np.abs(dl)**2 * (psishift - l*psi/x_scatterer)*
-          np.conj(psi)) / (2*np.pi*n_particle/wavelen)
-    qabs = np.sum(prefactor1 * prefactor2 * an.imag, axis=-1)
-    qext = np.sum(prefactor1 * prefactor2 * (an+bn).imag, axis=-1)
+          np.conj(psi)) * np.conj(x) / m
+    cabs = np.sum(prefactor * an.imag, axis=-1)
 
-    # calculate the cross sections
-    cscat = qscat * np.pi * radius**2
-    cabs = qabs * np.pi * radius**2
-    cext = qext * np.pi * radius**2
-
-    return(cscat, cabs, cext)
+    return cscat, cscat + cabs, cabs
 
 
-def _cross_sections_complex_medium_sudiarta(al, bl, x, radius):
-    '''
-    Calculates dimensional scattering, absorption, and extinction cross
+def _cross_sections_complex_medium_sudiarta(al, bl, x):
+    """Calculates dimensionless scattering, extinction, and absorption cross
     sections for scatterers in an absorbing medium.
 
-    al, bl: Mie scattering coefficients
-    x: size parameter using the medium's refractive index
-    radius: radius of the scatterer (Quantity in [length])
+    Multilayered particles are handled when al and bl are calculated, so that
+    this function needs only the size parameter of the outer layer.
 
-    Reference
-    ---------
+    Parameters
+    ----------
+    al, bl : ndarray (complex), shape (..., nstop)
+        Mie scattering coefficients
+    x : ndarray, shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost
+        first, where k is the complex wavenumber in the medium
+
+    Returns
+    -------
+    cscat, cext, cabs : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, and absorption cross sections
+        (|k|^2 times the dimensional cross sections). Each has the shape of the
+        leading axes of x.
+
+    Notes
+    -----
+    The cross sections are calculated from the power flowing through the
+    particle surface, relative to the incident intensity averaged over the
+    illuminated hemisphere (eq. 10 of Sudiarta and Chylek).
+
+    References
+    ----------
     I. W. Sudiarta and P. Chylek, "Mie-scattering formalism for spherical
     particles embedded in an absorbing medium", J. Opt. Soc. Am. A, 18, 6
     (2001).
 
-    '''
-    # if multilayer, use outermost radius and size parameter corresponding to
-    # outermost radius
-    radius = np.array(radius.magnitude).max() * radius.units
-    x = x.max(axis=-1)
-    k = x/radius
-
-    # see eq 10 of Sudiarta and Chylek for I_denom; the cross-section is
-    # calculated from W/I_denom
-    I_denom = k.real * _incident_power_factor(2*x.imag)
-
-    # add newaxis corresponding to order (l)
-    x = x[..., np.newaxis]
+    """
+    # if multilayer, use size parameter of the outermost layer, keeping the
+    # last axis to broadcast against the order (l)
+    x = x[..., -1:]
 
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
-    prefactor = (2. * l + 1.)[np.newaxis, ...]
+
+    # The cross sections are pi/|k|^2 Re[sum(...) conj(k)]/I_denom, where
+    # I_denom = Re(k) F(2 Im(x)) (eqs. 5, 8, and 10 of Sudiarta and Chylek).
+    # Multiplying by |k|^2 makes the radius cancel from conj(k)/Re(k).
+    prefactor = ((2*l + 1) * np.pi * np.conj(x)
+                 / (x.real * _incident_power_factor(2*x.imag)))
 
     psi, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
 
@@ -1280,29 +1301,19 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x, radius):
     # calculate the scattering cross section from eq 5 of Sudiarta and Chylek
     term1 = (-1j * np.abs(al)**2 *xideriv * np.conj(xi) +
               1j* np.abs(bl)**2 * xi * np.conj(xideriv))
-    numer1 = (np.sum(prefactor * term1, axis=-1)
-              * np.conj(k)).real
-    cscat = np.pi / np.abs(k)**2 * numer1 / I_denom
-
-    # calculate the absorption cross section from eq 7 of Sudiarta and Chylek
-    term2 = (1j*np.conj(psi)*psideriv - 1j*psi*np.conj(psideriv) +
-             1j*bl*np.conj(psideriv)*xi + 1j*np.conj(bl)*psi*np.conj(xideriv) +
-             1j*np.abs(al)**2*xideriv*np.conj(xi) -
-             1j*np.abs(bl)**2*xi*np.conj(xideriv) -
-             1j*al*np.conj(psi)*xideriv - 1j*np.conj(al)*psideriv*np.conj(xi))
-    numer2 = (np.sum(prefactor * term2, axis=-1)
-              * np.conj(k)).real
-    cabs = np.pi / np.abs(k)**2 * numer2 / I_denom
+    cscat = np.sum(prefactor * term1, axis=-1).real
 
     # calculate the extinction cross section from eq 8 of Sudiarta and Chylek
     term3 = (1j*np.conj(psi)*psideriv - 1j*psi*np.conj(psideriv) +
              1j*bl*np.conj(psideriv)*xi + 1j*np.conj(bl)*psi*np.conj(xideriv) -
              1j*al*np.conj(psi)*xideriv - 1j*np.conj(al)*psideriv*np.conj(xi))
-    numer3 = (np.sum(prefactor * term3, axis=-1)
-              * np.conj(k)).real
-    cext = np.pi / np.abs(k)**2 * numer3 / I_denom
+    cext = np.sum(prefactor * term3, axis=-1).real
 
-    return(cscat, cabs, cext)
+    # the absorption cross section (eq 7 of Sudiarta and Chylek) is the
+    # difference between eqs 8 and 5
+    cabs = cext - cscat
+
+    return cscat, cext, cabs
 
 
 def _scat_fields_complex_medium(m, x, thetas, kd, near_field=False):

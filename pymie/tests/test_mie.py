@@ -387,137 +387,58 @@ def test_multilayer_absorbing_spheres():
     assert_array_almost_equal(cross_sections_multi_real[4],
                               cross_sections_multi_imag[4])
 
-def test_cross_section_Fu():
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium
+
+@pytest.mark.parametrize("n_particle", [1.59, 1.59 + 0.01j])
+def test_cross_section_Fu(n_particle):
+    """Tests that the Fu cross sections match the Mie cross sections when there
+    is no absorption in the medium, for nonabsorbing and absorbing particles.
+    """
     wavelen = Quantity('500.0 nm')
     radius = Quantity('200.0 nm')
-    n_particle = 1.59
+    n_matrix = 1.33
+    m = index_ratio(n_particle, n_matrix)
+    x = size_parameter(wavelen, n_matrix, radius)
+    cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
 
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat1, cext1, cabs1, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi*n_matrix1/wavelen
-    cscat1 = cscat1/k1**2
-    cext1 = cext1/k1**2
-    cabs1 = cabs1/k1**2
+    nstop = mie._nstop(x)
+    coeffs = mie._scatcoeffs(m, x, nstop)
+    internal_coeffs = mie._internal_coeffs(m, x, nstop)
+    cross_sections_fu = mie._cross_sections_complex_medium_fu(
+        *coeffs, *internal_coeffs, m, x)
 
-    # Fu cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    x_scat = size_parameter(wavelen, n_particle, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-    internal_coeffs = mie._internal_coeffs(m2, x2, nstop)
+    # The Fu cross sections are calculated from different sums than the Mie
+    # cross sections, so they agree only to within rounding error accumulated
+    # over the sums. The absorption cross section of a nonabsorbing particle
+    # is zero, so we also set an absolute tolerance relative to cext.
+    assert_allclose(cross_sections_fu, (cscat, cext, cabs), rtol=1e-13,
+                    atol=1e-13*cext.item())
 
-    cscat2,cabs2,cext2 = mie._cross_sections_complex_medium_fu(coeffs[0],coeffs[1],
-                                                               internal_coeffs[0],
-                                                               internal_coeffs[1],
-                                                               radius, n_particle,
-                                                               n_matrix2, x_scat,
-                                                               x2, wavelen)
 
-    assert_almost_equal(cscat1.to('um^2').magnitude, cscat2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs1.to('um^2').magnitude, cabs2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext1.to('um^2').magnitude, cext2.to('um^2').magnitude, decimal=6)
-
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium and there is absorption in the particle
-    n_particle2 = 1.59 + 0.01j
-
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle2, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat3, cext3, cabs3, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat3 = cscat3/k1**2
-    cext3 = cext3/k1**2
-    cabs3 = cabs3/k1**2
-
-    # Fu cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle2, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    x_scat = size_parameter(wavelen, n_particle2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-    internal_coeffs = mie._internal_coeffs(m2, x2, nstop)
-
-    cscat4,cabs4,cext4 = mie._cross_sections_complex_medium_fu(coeffs[0],coeffs[1],
-                                                               internal_coeffs[0],
-                                                               internal_coeffs[1],
-                                                               radius, n_particle2,
-                                                               n_matrix2, x_scat,
-                                                               x2, wavelen)
-
-    assert_almost_equal(cscat3.to('um^2').magnitude, cscat4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs3.to('um^2').magnitude, cabs4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext3.to('um^2').magnitude, cext4.to('um^2').magnitude, decimal=6)
-
-def test_cross_section_Sudiarta():
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium
+@pytest.mark.parametrize("n_particle", [1.59, 1.59 + 0.01j])
+def test_cross_section_Sudiarta(n_particle):
+    """Tests that the Sudiarta cross sections match the Mie cross sections when
+    there is no absorption in the medium, for nonabsorbing and absorbing
+    particles.
+    """
     wavelen = Quantity('500.0 nm')
     radius = Quantity('200.0 nm')
-    n_particle = 1.59
+    n_matrix = 1.33
+    m = index_ratio(n_particle, n_matrix)
+    x = size_parameter(wavelen, n_matrix, radius)
+    cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
 
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat1, cext1, cabs1, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat1 = cscat1/k1**2
-    cext1 = cext1/k1**2
-    cabs1 = cabs1/k1**2
+    nstop = mie._nstop(x)
+    coeffs = mie._scatcoeffs(m, x, nstop)
+    cross_sections_sudiarta = mie._cross_sections_complex_medium_sudiarta(
+        *coeffs, x)
 
-    # Sudiarta cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-
-    cscat2, cabs2, cext2 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                       coeffs[1],
-                                                                       x2, radius)
-
-    assert_almost_equal(cscat1.to('um^2').magnitude, cscat2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs1.to('um^2').magnitude, cabs2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext1.to('um^2').magnitude, cext2.to('um^2').magnitude, decimal=6)
-
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium and there is absorption in the particle
-    n_particle2 = 1.59 + 0.01j
-
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle2, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat3, cext3, cabs3, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat3 = cscat3/k1**2
-    cext3 = cext3/k1**2
-    cabs3 = cabs3/k1**2
-
-    # Sudiarta cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle2, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-
-    cscat4, cabs4, cext4 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                       coeffs[1],
-                                                                       x2, radius)
-
-    assert_almost_equal(cscat3.to('um^2').magnitude, cscat4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs3.to('um^2').magnitude, cabs4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext3.to('um^2').magnitude, cext4.to('um^2').magnitude, decimal=6)
+    # The Sudiarta cross sections are calculated from different sums than the
+    # Mie cross sections, so they agree only to within rounding error
+    # accumulated over the sums. The absorption cross section of a
+    # nonabsorbing particle is zero, so we also set an absolute tolerance
+    # relative to cext.
+    assert_allclose(cross_sections_sudiarta, (cscat, cext, cabs), rtol=1e-13,
+                    atol=1e-13*cext.item())
 
 
 @pytest.mark.parametrize("n_medium", [1.33, 1.33 + 1e-5j,
@@ -541,22 +462,17 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
     """
     m = index_ratio(n_particle, n_medium)
     x = size_parameter(wavelen, n_medium, radius)
-    x_scat = size_parameter(wavelen, n_particle, radius)
 
     nstop = mie._nstop(np.abs(x))
     coeffs = mie._scatcoeffs(m, x, nstop)
     internal_coeffs = mie._internal_coeffs(m, x, nstop)
 
     cross_sections_fu = mie._cross_sections_complex_medium_fu(
-        coeffs[0], coeffs[1], internal_coeffs[0], internal_coeffs[1], radius,
-        n_particle, n_medium, x_scat, x, wavelen)
+        *coeffs, *internal_coeffs, m, x)
     cross_sections_sudiarta = mie._cross_sections_complex_medium_sudiarta(
-        coeffs[0], coeffs[1], x, radius)
+        *coeffs, x)
 
-    # scattering, absorption, and extinction cross sections
-    for c_fu, c_sudiarta in zip(cross_sections_fu, cross_sections_sudiarta):
-        assert_allclose(c_fu.to("um^2").magnitude,
-                        c_sudiarta.to("um^2").magnitude, rtol=1e-12)
+    assert_allclose(cross_sections_fu, cross_sections_sudiarta, rtol=1e-12)
 
 
 def test_incident_power_factor():
@@ -694,7 +610,6 @@ def test_cross_section_complex_medium():
     theta = np.linspace(0, np.pi, 1000)
     distance = Quantity(10000.0,'nm')
 
-
     m = index_ratio(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
     x = size_parameter(wavelen, n_matrix, radius)
@@ -706,18 +621,14 @@ def test_cross_section_complex_medium():
     k = 2*np.pi*n_matrix/wavelen
 
     # With Sudiarta
-    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                 coeffs[1],
-                                                                 x, radius)[0]
+    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(*coeffs,
+                                                                 x)[0]
     # With Fu
-    x_scat = size_parameter(wavelen, n_particle, radius)
     internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu = mie._cross_sections_complex_medium_fu(coeffs[0], coeffs[1],
-                                                     internal_coeffs[0],
-                                                     internal_coeffs[1],
-                                                     radius, n_particle,
-                                                     n_matrix, x_scat, x,
-                                                     wavelen)[0]
+    cscat_fu = mie._cross_sections_complex_medium_fu(*coeffs,
+                                                     *internal_coeffs,
+                                                     m, x)[0]
+
     # With Mie solutions in absorbing medium
     rho_scat = (k*distance).to("").magnitude
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
@@ -734,11 +645,11 @@ def test_cross_section_complex_medium():
     assert_allclose(cscat_exact_dimensional.magnitude,
                     cscat_exact_old.magnitude, rtol=1e-13)
 
+    # the integration over theta uses the trapezoid rule on 1000 points, which
+    # gives a relative error of 3e-6 in cscat_exact
     assert_allclose(cscat_exact, cscat_mie, rtol=1e-5)
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_sudiarta.to('um^2').magnitude, rtol=1e-5)
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_fu.to('um^2').magnitude, rtol=1e-5)
+    assert_allclose(cscat_exact, cscat_sudiarta, rtol=1e-5)
+    assert_allclose(cscat_exact, cscat_fu, rtol=1e-5)
 
 
     # test that the cross sections calculated with the full Mie solutions
@@ -754,29 +665,25 @@ def test_cross_section_complex_medium():
     coeffs = mie._scatcoeffs(m, x, nstop)
 
     # With Sudiarta
-    cscat_sudiarta2 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                  coeffs[1], x,
-                                                                  radius)[0]
+    cscat_sudiarta2 = mie._cross_sections_complex_medium_sudiarta(*coeffs,
+                                                                  x)[0]
     # With Fu
-    x_scat = size_parameter(wavelen, n_particle, radius)
     internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu2 = mie._cross_sections_complex_medium_fu(coeffs[0], coeffs[1],
-                                                      internal_coeffs[0],
-                                                      internal_coeffs[1],
-                                                      radius, n_particle,
-                                                      n_matrix, x_scat, x,
-                                                      wavelen)[0]
+    cscat_fu2 = mie._cross_sections_complex_medium_fu(*coeffs,
+                                                      *internal_coeffs,
+                                                      m, x)[0]
     # With full Mie solutions that include the near fields
     rho_scat = (k*distance).to("").magnitude
     I_parperp = near_field_intensity(m, x, theta, rho_scat)
     cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat,
                                            polarization=mie.UNPOLARIZED)
-    cscat_exact2_dimensional = (cscat_exact2/np.abs(k)**2).to("um^2")
 
-    assert_allclose(cscat_exact2_dimensional.magnitude,
-                    cscat_sudiarta2.to("um^2").magnitude, rtol=1e-4)
-    assert_allclose(cscat_exact2_dimensional.magnitude,
-                    cscat_fu2.to("um^2").magnitude, rtol=1e-4)
+    # the difference from Sudiarta and Fu is proportional to Im(n_matrix)
+    # (6e-5 here) and does not decrease with more angles; there is an issue
+    # of inconsistency related to integration over the near- and far-field
+    # quantities
+    assert_allclose(cscat_exact2, cscat_sudiarta2, rtol=1e-4)
+    assert_allclose(cscat_exact2, cscat_fu2, rtol=1e-4)
 
     # test that the cross sections calculated with the full Mie solutions
     # match the far-field Mie solutions when the matrix absorption is close to 0
