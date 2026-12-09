@@ -524,7 +524,9 @@ def test_cross_section_Sudiarta():
     1.33,
     pytest.param(1.33 + 1e-5j, marks=pytest.mark.xfail(
         reason="normalization factors lose precision at small Im(n_medium)",
-        strict=True))])
+        strict=True)),
+    1.33 + 0.1j,
+    1.33 + 1j,])
 @pytest.mark.parametrize("material, n_particle, wavelen, radius",
                          ABSORBING_PARTICLES,
                          ids=lambda value: (f"{value.to('nm').magnitude:g}nm"
@@ -534,10 +536,10 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
                                                        wavelen, radius,
                                                        n_medium):
     """Tests that the Fu and Sudiarta methods give the same cross sections for
-    strongly absorbing particles in a nonabsorbing medium and in a weakly
-    absorbing medium. Fu's method evaluates the Riccati-Bessel function psi_n
-    at the particle's complex size parameter, which can have a large imaginary
-    part, whereas Sudiarta's method does not.
+    strongly absorbing particles in nonabsorbing, weakly absorbing, and
+    strongly absorbing media. Fu's method evaluates the Riccati-Bessel function
+    psi_n at the particle's complex size parameter, which can have a large
+    imaginary part, whereas Sudiarta's method does not.
 
     Written with help from Claude Opus 5.5.
 
