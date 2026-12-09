@@ -520,13 +520,8 @@ def test_cross_section_Sudiarta():
     assert_almost_equal(cext3.to('um^2').magnitude, cext4.to('um^2').magnitude, decimal=6)
 
 
-@pytest.mark.parametrize("n_medium", [
-    1.33,
-    pytest.param(1.33 + 1e-5j, marks=pytest.mark.xfail(
-        reason="normalization factors lose precision at small Im(n_medium)",
-        strict=True)),
-    1.33 + 0.1j,
-    1.33 + 1j,])
+@pytest.mark.parametrize("n_medium", [1.33, 1.33 + 1e-5j,
+                                      1.33 + 0.1j, 1.33 + 1j])
 @pytest.mark.parametrize("material, n_particle, wavelen, radius",
                          ABSORBING_PARTICLES,
                          ids=lambda value: (f"{value.to('nm').magnitude:g}nm"
@@ -562,6 +557,25 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
     for c_fu, c_sudiarta in zip(cross_sections_fu, cross_sections_sudiarta):
         assert_allclose(c_fu.to("um^2").magnitude,
                         c_sudiarta.to("um^2").magnitude, rtol=1e-12)
+
+
+def test_incident_power_factor():
+    """Tests that F(u) = [1 + (u - 1) exp(u)]/u^2 matches its Taylor expansion
+    at small u, where the closed form loses precision, and that the series and
+    the closed form agree where the calculation switches between them (u = 1).
+    """
+    # F(u) = 1/2 + u/3 + u^2/8 + O(u^3).  At u <= 1e-6, the neglected terms are
+    # less than 1e-19 relative to F, so the tolerance is set by rounding.
+    u = np.array([0, 1e-12, 1e-6])
+    assert_allclose(mie._incident_power_factor(u), 1/2 + u/3 + u**2/8,
+                    rtol=1e-15)
+
+    # Near u = 1, the closed form has no significant cancellation, and the
+    # truncation error of the series is below rounding, so both should agree to
+    # within a few rounding errors
+    u = np.array([1 - 1e-9, 1 + 1e-9])
+    closed_form = (1 + (u - 1) * np.exp(u)) / u**2
+    assert_allclose(mie._incident_power_factor(u), closed_form, rtol=1e-14)
 
 
 def test_pis_taus():

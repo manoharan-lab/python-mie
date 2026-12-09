@@ -135,7 +135,7 @@ sphere," Applied Optics 42, 1710-1720 (2003).
 .. moduleauthor:: Sofia Magkiriadou <sofia@physics.harvard.edu>
 """
 import numpy as np
-from scipy.special import spherical_jn, spherical_yn
+from scipy.special import factorial, spherical_jn, spherical_yn
 
 from . import Quantity, index_ratio, mie_specfuncs
 from . import size_parameter, ureg
@@ -1138,6 +1138,33 @@ def _cross_sections(al, bl):
     return cscat, cext, cback
 
 
+def _incident_power_factor(u):
+    """Calculates F(u) = [1 + (u - 1) exp(u)]/u^2, which accounts for the
+    attenuation of the incident beam across a sphere in an absorbing medium.
+
+    The incident power that crosses the illuminated hemisphere of the sphere
+    is 2 F(u) times the incident intensity at the center of the sphere times
+    the geometric cross section, where u = 2 Im(x) and x is the size parameter
+    in the medium (see eq. 10 of Sudiarta and Chylek). F(u) goes to 1/2 as u
+    goes to 0, the nonabsorbing limit.
+
+    The closed form loses precision at small u because of cancellation, so for
+    u < 1 we use the Taylor series
+        F(u) = sum_{n=0}^inf (n + 1) u^n / (n + 2)!
+    We follow the recommendation of Claude Opus 5.5 to truncate after 18 terms,
+    so that the truncation error is below double-precision rounding.
+    """
+    u = np.asarray(u, dtype=float)
+    n = np.arange(18)
+    series = np.polynomial.polynomial.polyval(u, (n + 1) / factorial(n + 2))
+    with np.errstate(invalid='ignore'):
+        # calculation using the closed form. At u = 0 the closed form is 0/0.
+        # We will discard this value in the following np.where, but need
+        # np.errstate here to prevent 0/0 from raising a warning.
+        closed = (1 + (u - 1) * np.exp(u)) / u**2
+    return np.where(np.abs(u) < 1, series, closed)
+
+
 def _cross_sections_complex_medium_fu(al, bl, cl, dl, radius, n_particle,
                                       n_medium, x_scatterer, x_medium,
                                       wavelen):
@@ -1166,14 +1193,9 @@ def _cross_sections_complex_medium_fu(al, bl, cl, dl, radius, n_particle,
     num_wavelen = np.atleast_1d(wavelen).shape[0]
     wavelen = np.reshape(wavelen, (num_wavelen, 1))
 
-    # if the imaginary part of the medium index is close to 0, then use the
-    # limit value of prefactor1 for the calculations
-    if n_medium.imag <= 1e-7:
-        prefactor1 = wavelen / (np.pi * radius**2 * n_medium.real)
-    else:
-        eta = 4*np.pi*radius*n_medium.imag/wavelen
-        prefactor1 = eta**2 * wavelen / (2*np.pi*radius**2*n_medium.real*
-                                        (1+(eta-1)*np.exp(eta)))
+    eta = (4*np.pi*radius*n_medium.imag/wavelen).to("").magnitude
+    prefactor1 = wavelen / (2*np.pi*radius**2*n_medium.real
+                            * _incident_power_factor(eta))
 
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
@@ -1232,24 +1254,16 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x, radius):
     x = x.max(axis=-1)
     k = x/radius
 
+    # see eq 10 of Sudiarta and Chylek for I_denom; the cross-section is
+    # calculated from W/I_denom
+    I_denom = k.real * _incident_power_factor(2*x.imag)
+
     # add newaxis corresponding to order (l)
     x = x[..., np.newaxis]
 
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
     prefactor = (2. * l + 1.)[np.newaxis, ...]
-
-    # if the imaginary part of k is close to 0 (because the medium index is
-    # close to 0), then use the limit value of factor for the calculations
-    # (see eq 10 of Sudiarta and Chylek for I_denom; the cross-section is
-    # calculated from W/I_denom)
-    factor_limit = 1/2
-    exponent = np.exp(2*radius*k.imag)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        factor = np.where(k.imag <= Quantity(1e-8, '1/nm'), factor_limit,
-                          (exponent/(2*radius*k.imag) +
-                           (1-exponent)/(2*radius*k.imag)**2))
-    I_denom = k.real * factor
 
     psi, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
 
