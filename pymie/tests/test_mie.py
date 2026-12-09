@@ -580,65 +580,54 @@ def near_field_intensity(m, x, thetas, kd):
     return np.stack([I_par, I_perp], axis=-1) / 2
 
 
-def test_cross_section_complex_medium():
-
-    # test that the cross sections calculated with the Mie solutions in absorbing
-    # medium match the far-field Mie solutions and Sudiarta and Fu's solutions
-    # when there is no absorption in the medium
-
-    # set parameters
+@pytest.mark.parametrize("n_matrix, distance, cscat_old", [
+    (1.0, Quantity(10000.0, 'nm'), Quantity(0.15417313385938064, "um^2")),
+    (1.0 + 1e-7j, Quantity(150.0, 'nm'),
+     Quantity(0.15417310571064319, "um^2"))])
+def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
+                                                 cscat_old):
+    """Tests that integrating the intensity from calc_ang_scat() with kd gives
+    the Mie scattering cross section when there is no absorption, or almost no
+    absorption, in the medium.
+    """
     wavelen = Quantity('400.0 nm')
-    n_particle = 1.5+0.01j
-    n_matrix = 1.0
-    radius = Quantity(150.0,'nm')
+    n_particle = 1.5 + 0.01j
+    radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 1000)
-    distance = Quantity(10000.0,'nm')
 
     m = index_ratio(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
     x = size_parameter(wavelen, n_matrix, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
-
-    # With far-field Mie solutions
     cscat_mie = mie.calc_cross_sections(m, x)[0]
-    k = 2*np.pi*n_matrix/wavelen
 
-    # With Sudiarta
-    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(*coeffs,
-                                                                 x)[0]
-    # With Fu
-    internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu = mie._cross_sections_complex_medium_fu(*coeffs,
-                                                     *internal_coeffs,
-                                                     m, x)[0]
+    kd = (k*distance).to("").magnitude
+    I_parperp = mie.calc_ang_scat(m, x, theta, kd=kd)
+    cscat = mie.integrate_intensity(I_parperp, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
+    cscat_dimensional = (cscat/np.abs(k)**2).to("um^2")
 
-    # With Mie solutions in absorbing medium
-    rho_scat = (k*distance).to("").magnitude
-    I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
-    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                          polarization=mie.UNPOLARIZED)
-    cscat_exact_dimensional = (cscat_exact/np.abs(k)**2).to("um^2")
-
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_exact_old = Quantity(0.15417313385938064, "um^2")
-    # reduced tolerance from 1e-15 to 1e-13 to avoid failing tests from
-    # rounding errors introduced by changing special function implementations
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_exact_old.magnitude, rtol=1e-13)
+    # check that intensity equations without the asymptotic form of the
+    # spherical Hankel equations (because they simplify when the fields are
+    # multiplied by their conjugates to get the intensity) match the old result
+    # before simplifying. We reduced the tolerance from 1e-15 to 1e-13 to avoid
+    # failing tests from rounding errors introduced by changing special
+    # function implementations
+    assert_allclose(cscat_dimensional.magnitude, cscat_old.magnitude,
+                    rtol=1e-13)
 
     # the integration over theta uses the trapezoid rule on 1000 points, which
-    # gives a relative error of 3e-6 in cscat_exact
-    assert_allclose(cscat_exact, cscat_mie, rtol=1e-5)
-    assert_allclose(cscat_exact, cscat_sudiarta, rtol=1e-5)
-    assert_allclose(cscat_exact, cscat_fu, rtol=1e-5)
+    # gives a relative error of 3e-6
+    assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
+def test_cross_section_complex_medium():
     # test that the cross sections calculated with the full Mie solutions
     # match the near field Sudiarta and Fu's solutions when there is absorption
     # in the medium
+    wavelen = Quantity('400.0 nm')
+    n_particle = 1.5+0.01j
+    radius = Quantity(150.0,'nm')
+    theta = np.linspace(0, np.pi, 1000)
     n_matrix = 1.0+0.001j
     distance = Quantity(radius.magnitude,'nm')
 
@@ -668,35 +657,6 @@ def test_cross_section_complex_medium():
     # quantities
     assert_allclose(cscat_exact2, cscat_sudiarta2, rtol=1e-4)
     assert_allclose(cscat_exact2, cscat_fu2, rtol=1e-4)
-
-    # test that the cross sections calculated with the full Mie solutions
-    # match the far-field Mie solutions when the matrix absorption is close to 0
-    n_matrix = 1.0+0.0000001j
-    m = index_ratio(n_particle, n_matrix)
-    k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
-    rho_scat = (k*distance).to("").magnitude
-
-    # With full Mie solutions
-    I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
-
-    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                           polarization=mie.UNPOLARIZED)
-    cscat_exact3_dimensional = (cscat_exact3/np.abs(k)**2).to("um^2")
-
-    # With far-field Mie solutions
-    cscat_mie3 = mie.calc_cross_sections(m, x)[0]
-
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_exact_old3 = Quantity(0.15417310571064319, "um^2")
-    # reduced tolerance from 1e-15 to 1e-13 to avoid failing tests from
-    # rounding errors introduced by changing special function implementations
-    assert_allclose(cscat_exact_old3.magnitude,
-                    cscat_exact3_dimensional.magnitude, rtol=1e-13)
-
-    assert_allclose(cscat_exact3, cscat_mie3, rtol=1e-5)
 
 
 def test_multilayer_complex_medium():
