@@ -656,9 +656,6 @@ def test_near_field_flux_absorbing_medium():
     assert_allclose(cscat, cscat_sudiarta, rtol=1e-6)
 
 
-@pytest.mark.xfail(reason=("the extinction cross section takes the real part "
-                           "of the forward amplitude before dividing by the "
-                           "complex k^2"), strict=True)
 @pytest.mark.parametrize("n_particle, n_matrix, radius", [
     (1.5 + 0.01j, 1.33 + 0.05j, 150.0),
     (1.0, 1.33 + 0.05j, 150.0),

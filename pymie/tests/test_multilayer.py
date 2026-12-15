@@ -91,7 +91,7 @@ def test_sooty_particles():
 
     def efficiencies_from_scat_units(m, x):
         asbs = mie._scatcoeffs(m, x)
-        qs = np.array(mie._cross_sections(*asbs)) * 2 / x_L**2
+        qs = np.array(mie._cross_sections(*asbs, x)) * 2 / x_L**2
         # squeeze out singleton wavelen dimension
         qs = qs.squeeze()
         # there is a factor of 2 conventional difference between

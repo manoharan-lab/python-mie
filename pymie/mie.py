@@ -384,18 +384,26 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
     -------
     cscat, cext, cabs, cback, g : ndarray, each with shape (...)
         Dimensionless scattering, extinction, absorption, and backscattering
-        cross sections (k^2 times the dimensional cross sections), and the
+        cross sections (|k|^2 times the dimensional cross sections), and the
         asymmetry parameter g = <cos theta>.  Each has the shape of the
         leading axes of m and x.
 
     Notes
     -----
     To recover the dimensional cross-sections, multiply the returned
-    cross-sections by 1/k^2, where k is the wavevector in *media*. The
+    cross-sections by 1/|k|^2, where k is the wavevector in *media*. The
     asymmetry parameter is dimensionless and needs no scaling.
 
-    The absorption cross section is determined from conservation of energy:
+    In an absorbing medium, k is complex, and the extinction cross section is
+    C_ext = 4 pi Re[S(0)/k^2], where S(0) is the forward-scattering amplitude
+    (Bohren and Gilra, J. Colloid Interface Sci. 72(2): 215-221 (1979), eq.
+    11).  The real part is taken after dividing by the complex k^2.
+
+    The absorption cross section is
         cabs = cext - cscat
+    In a nonabsorbing medium, this follows from conservation of energy.  In an
+    absorbing medium, it is the change in absorption relative to the medium
+    without the particle, and it can be negative.
 
     The backscattering cross-section is 1/(4*pi) times the radar backscattering
     cross-section; that is, it corresponds to the differential scattering
@@ -431,15 +439,15 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
         nstop = _nstop(x.max())
     albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
 
-    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1])
+    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
     # convert sums from _cross_sections() to dimensionless cross sections
-    # (k^2 times the dimensional cross sections).  See docstring for why we use
-    # pi for the backscattering cross section and 2 pi for the others.
+    # (|k|^2 times the dimensional cross sections). See docstring for why we
+    # use pi for the backscattering cross section and 2 pi for the others.
     cscat = 2*np.pi * cscat_sum
     cext = 2*np.pi * cext_sum
     cback = np.pi * cback_sum
 
-    cabs = cext - cscat # conservation of energy
+    cabs = cext - cscat
 
     # _asymmetry_parameter returns g*Q_sca*x^2/4.  cscat is k^2 times the
     # dimensional cross-section.  So asymmetry parameter is
@@ -474,18 +482,16 @@ def calc_efficiencies(m, x):
     Efficiencies are cross sections divided by the geometric cross section
     pi a^2 of the particle, where a is the outer radius.  Here, the
     dimensionless cross sections from calc_cross_sections() are divided by
-    pi x^2, where x is the size parameter of the outer layer.
+    pi |x|^2, where x is the size parameter of the outer layer.
 
     The backscattering efficiency is 1/(4*pi) times the radar backscattering
     efficiency (B&H p. 122); that is, it corresponds to the differential
     scattering cross section in the backscattering direction divided by the
     geometric cross section.
 
-    This function is intended for particles in non-absorbing media (real x).
-    For absorbing media, use the functions for absorbing media instead. It is
-    possible to pass a complex x to this function, and the function will divide
-    the cross-sections from calc_cross_sections() by pi |x|^2, but the results
-    are not physical efficiencies.
+    In an absorbing medium (complex x), the efficiencies have the same meaning
+    as the cross sections from calc_cross_sections() (see its Notes).  In
+    particular, the extinction efficiency can be negative.
 
     """
     cscat, cext, _, cback, _ = calc_cross_sections(m, x)
@@ -1105,27 +1111,36 @@ def _asymmetry_parameter(al, bl):
     return selfterm + crossterm
 
 
-def _cross_sections(al, bl):
-    '''
-    Calculates scattering, extinction, and backscattering cross sections
-    given arrays of Mie scattering coefficients al and bl.
+def _cross_sections(al, bl, x):
+    """Calculates scattering, extinction, and backscattering cross sections
+    given arrays of Mie scattering coefficients al and bl and the size
+    parameters x of the layers (only the outer layer is used).
 
-    See Bohren & Huffman eqns. 4.61 and 4.62.
+    See Bohren & Huffman eqns. 4.61 and 4.62.  In an absorbing medium, the
+    extinction sum is multiplied by conj(x)/x before taking the real part, so
+    that it corresponds to C_ext = 4 pi Re[S(0)/k^2] (Bohren and Gilra, eq. 11;
+    see calc_cross_sections()).  In a nonabsorbing medium, conj(x)/x = 1.
 
-    The output omits a scaling prefactor of 2 * pi / k^2 = lambda_media^2/2/pi
-    for the scattering and extinction cross sections and a factor of pi/k^2 for
-    the backscattering cross section.  Note that the backscattering cross
-    section returned is the radar cross section in B&H divided by 4 pi, to get
-    values that correspond to the differential scattering cross-section in the
+    The output omits a scaling prefactor of 2 * pi / |k|^2 for the scattering
+    and extinction cross sections and a factor of pi/|k|^2 for the
+    backscattering cross section. Note that the backscattering cross section
+    returned is the radar cross section in B&H divided by 4 pi, to get values
+    that correspond to the differential scattering cross-section in the
     backscattering direction.
-    '''
+
+    """
     lmax = al.shape[-1]
 
     l = np.arange(lmax) + 1
     prefactor = (2. * l + 1.)
 
     cscat = (prefactor * (np.abs(al)**2 + np.abs(bl)**2)).sum(axis=-1)
-    cext = (prefactor * np.real(al + bl)).sum(axis=-1)
+    x_outer = x[..., -1]
+
+    # general formula for both nonabsorbing and absorbing media.  From
+    # Bohren and Gilra, eq. 11
+    cext = np.real(np.conj(x_outer)/x_outer
+                   * (prefactor * (al + bl)).sum(axis=-1))
 
     # see p. 122 and discussion in that section. The formula on p. 122
     # calculates the backscattering cross-section according to the traditional
