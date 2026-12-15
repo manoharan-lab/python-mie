@@ -405,6 +405,17 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
     absorbing medium, it is the change in absorption relative to the medium
     without the particle, and it can be negative.
 
+    In an absorbing medium, cscat, cback, and g are far-field quantities. cscat
+    is the integral of the far-field scattered intensity, extrapolated back to
+    the center of the particle without attenuation, divided by the incident
+    intensity at the center. This is the scaled scattering cross section from
+    Yang et al., Appl. Opt. 41(15): 2740-2759 (2002), eq. 28a, which enters the
+    radiative transfer equation in an absorbing medium (Yang eqs. 29-33).
+    cback and g are calculated from the same far-field amplitudes. These
+    quantities differ from those calculated at the particle surface in
+    _cross_sections_complex_medium_fu() and
+    _cross_sections_complex_medium_sudiarta().
+
     The backscattering cross-section is 1/(4*pi) times the radar backscattering
     cross-section; that is, it corresponds to the differential scattering
     cross-section in the backscattering direction.  See B&H sec. 4.6.
@@ -1172,7 +1183,16 @@ def _cross_sections_complex_medium_fu(al, bl, cl, dl, m, x):
     -----
     The cross sections are calculated from the internal and scattered fields at
     the particle surface, relative to the incident intensity averaged over the
-    illuminated hemisphere.
+    illuminated hemisphere. cscat is the scattered power crossing the particle
+    surface. The inherent cross sections of Yang et al., Appl. Opt. 41(15):
+    2740-2759 (2002), which are relative to the incident intensity at the
+    center of the particle, are 2F times these, where F is calculated by
+    _incident_power_factor(). These cross sections describe the particle alone:
+    cabs is the power absorbed by the particle itself, which is never negative.
+    By contrast, calc_cross_sections() describes the change that the particle
+    makes in an absorbing medium: its cext and cabs are the extinction and
+    absorption relative to the medium without the particle, and both can be
+    negative.
 
     References
     ----------
@@ -1239,7 +1259,11 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x):
     -----
     The cross sections are calculated from the power flowing through the
     particle surface, relative to the incident intensity averaged over the
-    illuminated hemisphere (eq. 10 of Sudiarta and Chylek).
+    illuminated hemisphere (eq. 10 of Sudiarta and Chylek). They are the same
+    quantities as those calculated by _cross_sections_complex_medium_fu(); see
+    Notes therein for how these quantities relate to the inherent cross
+    sections of Yang et al. and to the extinction cross section returned by
+    calc_cross_sections().
 
     References
     ----------
