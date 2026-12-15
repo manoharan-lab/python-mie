@@ -656,6 +656,91 @@ def test_near_field_flux_absorbing_medium():
     assert_allclose(cscat, cscat_sudiarta, rtol=1e-6)
 
 
+@pytest.mark.xfail(reason=("the extinction cross section takes the real part "
+                           "of the forward amplitude before dividing by the "
+                           "complex k^2"), strict=True)
+@pytest.mark.parametrize("n_particle, n_matrix, radius", [
+    (1.5 + 0.01j, 1.33 + 0.05j, 150.0),
+    (1.0, 1.33 + 0.05j, 150.0),
+    (1.5, 1.33 + 0.2j, 150.0),
+    ([1.5, 1.2 + 0.01j], 1.33 + 0.05j, [100.0, 150.0])])
+def test_extinction_plane_detector(n_particle, n_matrix, radius):
+    """Tests that the extinction cross section in an absorbing medium equals
+    the power that the particle removes from the incident beam at a distant
+    plane detector, divided by the incident intensity at the detector.
+
+    This is the definition of extinction from which B&H sec. 3.4 derive the
+    optical theorem; they evaluate the integral of the interference term in the
+    Poynting vector over the detector using a stationary-phase approximation.
+    Here, the goal is to test that calc_cross_sections() calculates the correct
+    extinction cross section in absorbing media, where the validity of the
+    stationary-phase approximation for a complex wavenumber has been disputed
+    [Mishchenko, Opt. Express 15(20): 13188 (2007)]. Accordingly, this test
+    evaluates the integral by brute-force numerical quadrature without using
+    the approximation.
+
+    In an absorbing medium, the interference term decays with distance rho
+    from the axis, because the scattered wave travels farther through the
+    medium than the incident wave does.  The integral over the infinite plane
+    therefore converges, and we need to integrate only out to the value of rho
+    where the integrand is negligible.  In a nonabsorbing medium the integrand
+    oscillates without decaying, so it is not possible to use this
+    test for a nonabsorbing medium (test_optical_theorem() covers that case).
+
+    """
+    wavelen = Quantity('400.0 nm')
+    m = index_ratio(np.array(n_particle), n_matrix)
+    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), 'nm'))
+    cext = mie.calc_cross_sections(m, x)[1]
+
+    # The detector is far enough away that kz >> 1 and z >> radius, so that
+    # the scattered fields have their far-field forms.
+    k = (2*np.pi*n_matrix/wavelen).to('1/nm').magnitude
+    z = Quantity('5.0 m').to('nm').magnitude
+    # The scattered wave reaching the detector at a distance rho from the axis
+    # travels an extra path r - z (about rho^2/2z) relative to the incident
+    # wave, so the interference term decays as exp(-Im(k) rho^2/2z).  We
+    # integrate out to where this factor is exp(-30).  Because
+    # rho_max/z goes to 0 as z increases, the detector subtends a vanishing
+    # solid angle, as in the usual definition of extinction (B&H sec. 3.4).
+    rho = np.linspace(0, np.sqrt(60*z/k.imag), 20001)
+    r = np.sqrt(z**2 + rho**2)
+    theta = np.arctan2(rho, z)
+    cos_theta = z/r
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, theta)
+
+    # Far-field scattered electric field for x-polarized incident light, in
+    # terms of S1 and S2 (B&H p. 111, the equations above eq. 4.74), written
+    # relative to the incident field at the detector, exp(ikz), as in B&H eq.
+    # 4.75.  The spherical-wave prefactor uses r - z = rho^2/(r + z) to avoid
+    # cancellation.
+    A = np.exp(1j*k*rho**2/(r + z))/(-1j*k*r)
+    # x component of the scattered electric field and y component of the
+    # scattered magnetic field, from
+    #   E_x = E_theta cos(theta) cos(phi) - E_phi sin(phi)
+    #   H_y = H_theta cos(theta) sin(phi) + H_phi cos(phi),
+    # averaged analytically over the azimuthal angle phi, which replaces
+    # cos(phi)^2 and sin(phi)^2 by 1/2.  The magnetic field is k/(omega mu)
+    # times r_hat x E (B&H eq. 4.59).  We set omega mu = 1, because it cancels
+    # between the flux and the incident intensity.
+    Esx = A*(S2*cos_theta + S1)/2
+    Hsy = k*A*(S2 + S1*cos_theta)/2
+
+    # z component of the interference term of the Poynting vector,
+    # (1/2) Re(E_i x H_s* + E_s x H_i*), with E_i = x and H_i = k y
+    # (B&H eq. 3.35)
+    flux = 0.5*np.real(np.conj(Hsy) + np.conj(k)*Esx)
+    # The interference term reduces the power reaching the detector, so the
+    # power removed by the particle is minus its integral over the plane.
+    power_removed = -np.trapezoid(flux*2*np.pi*rho, rho, axis=-1)
+    # incident intensity at the detector, (1/2) Re(E_i x H_i*) . z_hat
+    incident_intensity = 0.5*np.real(np.conj(k))
+    cext_detector = power_removed/incident_intensity * np.abs(k)**2
+
+    # Quadrature error dominates, up to 2e-5 (as measured by Claude)
+    assert_allclose(cext, cext_detector, rtol=1e-4)
+
+
 def test_multilayer_complex_medium():
     # test that the form factor and cross sections are the same for a real
     # index ratio m and a complex index ratio with a 0 imaginary component
