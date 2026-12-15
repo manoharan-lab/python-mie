@@ -963,9 +963,8 @@ def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     Applied Optics (1990).
 
     These coefficients are used to calculate absorption from the internal
-    fields (`_cross_sections_complex_medium_fu()`,
-    `diff_abs_intensity_complex_medium()`), which is needed only for particles
-    in an absorbing medium.
+    fields (`_cross_sections_complex_medium_fu()`), which is needed only for
+    particles in an absorbing medium.
 
     """
     if x.shape[-1] > 1:
@@ -1573,95 +1572,6 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
         sigma = sigma * factor
 
     return sigma
-
-
-def diff_abs_intensity_complex_medium(m, x, thetas, ktd):
-    '''
-    Calculates the differential absorbed intensity as a function of scattering
-    angle theta when the medium has a non-zero imaginary component of the
-    refractive index. This differential absorbed intensity is computed by
-    substituting the internal electric and magnetic fields (from Fu and Sun)
-    into the radial component of the Poynting vector:
-
-    I_par = -Et_theta * conj(Ht_phi)
-    I_perp = Et_phi * conj(Ht_theta)
-
-    where conj() indicates the complex conjugate. The radial component of the
-    Poynting vector is then 1/2 * Re(I_par + I_perp).
-
-    Parameters
-    ----------
-    m : array-like
-        complex relative refractive index
-    x : array-like
-        size parameter using the medium's refractive index
-    thetas: array-like
-        array of scattering angles.  Must be specified in radians.
-    ktd: array-like
-        kt * distance, where kt = 2*np.pi*n_particle/wavelen, and distance is
-        the distance away from the center of the particle. The far-field
-        solution is obtained when distance >> radius.
-
-    Returns
-    -------
-    I_par, I_perp : array-like
-        differential absorption intensities for an array of theta
-
-    Reference
-    ---------
-    Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
-    in an absorbing medium". Applied Optics, 40, 9 (2001).
-
-    '''
-    # calculate mie coefficients
-    nstop = _nstop(x.max())
-    n = np.arange(nstop)+1.
-    cn, dn = _internal_coeffs(m, x, nstop)
-
-    # calculate prefactor (omitting the incident electric field because it
-    # cancels out when calculating the scattered intensity)
-    En = 1j**n * (2*n+1) / (n*(n+1))
-
-    # calculate spherical Bessel function and derivative
-    nstop_array = np.arange(0,nstop+1)
-    zn = spherical_jn(nstop_array, ktd)
-    zn = zn[..., 1:]
-
-    psi, _ = mie_specfuncs.riccati_psi_xi(ktd, nstop)
-    psishift = _shift_and_pad(psi)
-    psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
-    bessel_deriv = psishift - n*psi/ktd
-
-    # calculate pis and taus at the scattering angles theta
-    pis, taus = _pis_and_taus(nstop, thetas)
-
-    # calculate the scattered electric and magnetic fields (omitting the
-    # sin(phi) and cos(phi) factors because they will be accounted for when
-    # integrating to get the scattering cross section)
-    # TODO: change the code below to broadcast correctly for multidimensional
-    # m, x
-    En = np.broadcast_to(En, [len(thetas), len(En)])
-    cn = np.broadcast_to(cn, [len(thetas), len(cn)])
-    dn = np.broadcast_to(dn, [len(thetas), len(dn)])
-    zn = np.broadcast_to(zn, [len(thetas), len(zn)])
-    bessel_deriv = np.broadcast_to(bessel_deriv,
-                                   [len(thetas),len(bessel_deriv)])
-
-    Et_theta = np.sum(En* (cn * pis * zn - 1j * dn * taus * bessel_deriv/ktd),
-                      axis=1)  # * cos(phi)
-    Et_phi = np.sum(En* (-cn * taus * zn + 1j * dn * pis * bessel_deriv/ktd),
-                    axis=1) # * sin(phi)
-    Ht_theta = np.sum(En* (dn * pis * zn - 1j * cn * taus * bessel_deriv/ktd),
-                      axis=1) # * sin(phi)
-    Ht_phi = np.sum(En* (dn * taus * zn - 1j * cn * pis * bessel_deriv/ktd),
-                    axis=1) # * cos(phi)
-
-    # calculate the scattered intensities
-    I_par = -m* Et_theta * np.conj(Ht_phi)
-    I_perp = m* Et_phi * np.conj(Ht_theta)
-
-    return I_par.real, I_perp.real
 
 
 def amplitude_scattering_matrix(m, x, thetas):

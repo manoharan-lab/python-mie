@@ -387,8 +387,6 @@ class TestVectorizedInternalFunctions():
         * vectorization not yet tested
     integrate_intensity() :
         tested by `test_vectorized_angular_functions()`
-    diff_abs_intensity_complex_medium() :
-        * vectorization not yet tested
     amplitude_scattering_matrix() :
         tested by `test_vectorized_angular_functions()`
     _amplitude_scattering_matrix() :
