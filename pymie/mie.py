@@ -135,7 +135,7 @@ sphere," Applied Optics 42, 1710-1720 (2003).
 .. moduleauthor:: Sofia Magkiriadou <sofia@physics.harvard.edu>
 """
 import numpy as np
-from scipy.special import factorial, spherical_jn, spherical_yn
+from scipy.special import factorial
 
 from . import Quantity, index_ratio, mie_specfuncs
 from . import size_parameter
@@ -277,12 +277,11 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # Multiply by a factor that accounts for the dependence of the intensity on
     # the distance away d from the scatterer, which is necessary when the
     # medium is absorbing. The factor is derived from the multiplication of the
-    # exponential term (the asymptotic form at large d of the spherical Hankel
-    # equations, which account for near fields -- see
-    # _scat_fields_complex_medium()) with its conjugate, assuming that k can be
-    # complex. The form reduces down to 1/(kd)^2 when k is real, which is the
-    # factor usually used to get the final intensity in a non-absorbing medium
-    # (p. 113 of Bohren and Huffman).
+    # exponential term in the asymptotic form of the spherical Hankel function
+    # at large d (p. 94 of Bohren and Huffman) with its conjugate, assuming
+    # that k can be complex. The form reduces down to 1/(kd)^2 when k is real,
+    # which is the factor usually used to get the final intensity in a
+    # non-absorbing medium (p. 113 of Bohren and Huffman).
     if kd is not None:
         # add axes corresponding to theta and polarization
         kd = np.atleast_1d(kd)[..., np.newaxis, np.newaxis]
@@ -1309,148 +1308,6 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x):
     cabs = cext - cscat
 
     return cscat, cext, cabs
-
-
-def _scat_fields_complex_medium(m, x, thetas, kd, near_field=False):
-    '''
-    Calculates the scattered fields as a function of scattering angle theta
-    using the full Mie solutions. These solutions are valid both in the near
-    and far field. When the medium has a zero imaginary component of the
-    refractive index (is non-absorbing), the full solutions at the far field
-    match the standard far-field Mie solutions given by calc_cross_sections.
-    This is not the case when there is absorption because the standard
-    far-field solutions assume an arbitrary distance far away, so they don't
-    depend on the distance from the scatterer. And when the medium absorbs, the
-    cross sections should really depend on the distance away at which we
-    integrate the differential cross sections. The phase function, (diff cross
-    section / total cross section) is the same when calculated with the full
-    Mie solutions in the far field as when calculated with the far-field Mie
-    solutions because this ratio does not depend on how far we integrate from
-    the scatterer.
-
-    The differential scattered intensity is computed by substituting the
-    scattered electric and magnetic fields into the radial component of the
-    Poynting vector:
-
-    I_par = Es_theta * conj(Hs_phi)
-    I_perp = Es_phi * conj(Hs_theta)
-
-    where conj() indicates the complex conjugate. The radial component of the
-    Poynting vector is then 1/2 * Re(I_par - I_perp).
-
-    Parameters
-    ----------
-    m: complex relative refractive index
-    x: size parameter using the medium's refractive index
-    thetas: array of scattering angles
-    kd: k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
-        distance away from the center of the particle. The standard far-field
-        solution is obtained when distance >> radius in a non absorbing medium.
-    near_field: boolean
-        Set to True to include the near-fields. Sometimes the full solutions
-        that include the near fields aren't wanted, for ex when the total cross
-        section calculation includes the structure factor, and the combination
-        of the angle-dependent differential cross section multiplied by the
-        structure factor gives very high cross sections at the surface of the
-        particle. When we want to neglect the effect of the near fields and
-        still integrate at the surface of the particle, we use the asymptotic
-        form of the spherical Hankel function in the far field (p. 94 of Bohren
-        and Huffman).
-
-    Returns
-    -------
-    Es_theta, Es_phi, Hs_phi, Hs_theta: arrays
-        scattered field components for an array of theta
-
-    References
-    ----------
-    C. F. Bohren and D. R. Huffman. Absorption and scattering of light by
-    small particles. Wiley-VCH (2004), chapter 4.4.1.
-    Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
-    in an absorbing medium". Applied Optics, 40, 9 (2001).
-    '''
-    # calculate mie coefficients
-    nstop = _nstop(x.max())
-    n = np.arange(nstop)+1.
-
-    an, bn = _scatcoeffs(m, x, nstop)
-
-    # calculate prefactor (omitting the incident electric field because it
-    # cancels out when calculating the scattered intensity)
-    En = 1j**n * (2*n+1) / (n*(n+1))
-
-    # calculate pis and taus at the scattering angles theta
-    pis, taus = _pis_and_taus(nstop, thetas)
-
-    # calculate the scattered electric and magnetic fields (omitting the
-    # sin(phi) and cos(phi) factors because they will be accounted for when
-    # integrating to get the scattering cross section)
-
-    # required for calculations with polarized light
-    # reshape to (num_values, num_angles, order)
-    th_shape = (kd.shape[0],) + thetas.shape + (len(n),)
-
-    En = np.broadcast_to(En, th_shape)
-    an = np.broadcast_to(an, th_shape)
-    bn = np.broadcast_to(bn, th_shape)
-
-    # if full Mie solutions are wanted (including the near field effects given
-    # by the spherical Hankel terms). The near fields don't change the total
-    # cross section much, but the angle-dependence of the differential cross
-    # section will be very different from the ones obtained with the far-field
-    # approximations. If kd is large (if we're in the far field) in a non
-    # absorbing medium, then the full solutions reduce down to the standard
-    # far-field solutions given by calc_cross_sections().
-    if near_field:
-        # calculate spherical Bessel function and derivative
-        nstop_array = np.arange(0,nstop+1)
-        jn = spherical_jn(nstop_array, kd)
-        yn = spherical_yn(nstop_array, kd)
-        zn = jn + 1j*yn
-        zn = zn[..., 1:]
-
-        _, xi = mie_specfuncs.riccati_psi_xi(kd, nstop)
-        xishift = _shift_and_pad(xi)
-        xi = xi[..., 1:]
-        xishift = xishift[..., 1:]
-        bessel_deriv = xishift - n*xi/kd
-        zn = np.broadcast_to(zn, th_shape)
-        bessel_deriv = np.broadcast_to(bessel_deriv, th_shape)
-
-        Es_theta = np.sum(En
-                          * (1j * an * taus * bessel_deriv/kd - bn * pis * zn),
-                          axis=-1)
-        Es_phi = np.sum(En
-                        * (-1j * an * pis * bessel_deriv/kd + bn * taus * zn),
-                        axis=-1)
-        Hs_phi = np.sum(En
-                        * (1j * bn * pis * bessel_deriv/kd - an * taus * zn),
-                        axis=-1)
-        Hs_theta = np.sum(En
-                          * (1j * bn * taus * bessel_deriv/kd - an * pis * zn),
-                          axis=-1)
-
-    # if the near field effects aren't desired, use the asymptotic form of the
-    # spherical Hankel function in the far field (p. 94 of Bohren and Huffman)
-    else:
-        Es_theta = np.sum((2*n+1) / (n*(n+1)) * (an * taus + bn * pis),
-                          axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Es_phi = -np.sum((2*n+1) / (n*(n+1)) * (an * pis + bn * taus),
-                         axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Hs_phi = np.sum((2*n+1) / (n*(n+1))*(bn * pis + an * taus),
-                        axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Hs_theta = np.sum((2*n+1) / (n*(n+1))* (bn *  taus + an * pis),
-                          axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        # note that these solutions are not currently used anywhere in mie.py.
-        # When the fields are multiplied to calculate the intensity, the
-        # exponential terms reduce down to a term that depends on kd (see
-        # calc_ang_scat()). So these equations lead to
-        # intensities that are the same as those calculated with the scattering
-        # matrix in calc_ang_scat().
-        # We leave the expressions here in case users ever have a need to know
-        # the actual fields, rather than the intensities.
-
-    return Es_theta, Es_phi, Hs_theta, Hs_phi
 
 
 def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,

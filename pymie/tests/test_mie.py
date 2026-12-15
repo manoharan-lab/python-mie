@@ -20,7 +20,7 @@ Tests for the mie module
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 """
 
-from .. import Quantity, index_ratio, size_parameter, np, mie
+from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
 from numpy.testing import (assert_almost_equal, assert_array_almost_equal,
                            assert_allclose, assert_equal)
 import pytest
@@ -556,25 +556,48 @@ def near_field_intensity(m, x, thetas, kd):
     multiplying by 1/|k|^2.
 
     This calculation was formerly an option (near_field=True) of
-    diff_scat_intensity(). We keep it here to test that the scattering cross
-    sections of Fu and Sudiarta in an absorbing medium include the near fields.
-    We didn't use the near-field intensity because, as Annie noted in the
-    docstring for diff_scat_intensity(): "Often, the full solutions that
+    diff_scat_intensity(), and the fields were calculated by
+    _scat_fields_complex_medium(). We keep it here to test that the scattering
+    cross sections of Fu and Sudiarta in an absorbing medium include the near
+    fields. We didn't use the near-field intensity because, as Annie noted in
+    the docstring for diff_scat_intensity(): "Often, the full solutions that
     include the near fields aren't wanted, for example when the total cross
     section calculation includes the structure factor, and the combination of
     the angle-dependent differential cross section multiplied by the structure
     factor gives very high cross sections at the surface of the particle."
 
     """
+    nstop = mie._nstop(x.max())
+    n = np.arange(1, nstop + 1)
+    al, bl = mie._scatcoeffs(m, x, nstop)
+    # add an axis for theta before the axis for order
+    al = al[..., np.newaxis, :]
+    bl = bl[..., np.newaxis, :]
+    pis, taus = mie._pis_and_taus(nstop, thetas)
+    En = 1j**n * (2*n + 1) / (n*(n + 1))
+
+    # spherical Hankel function h_n(kd) = xi_n(kd)/kd and [kd h_n(kd)]'/kd,
+    # where xi_n is the Riccati-Bessel function and xi_n' = xi_{n-1} - n h_n
     kd = np.atleast_1d(kd)[..., np.newaxis]
-    # calculate scattered fields in scattering plane coordinate system
-    Es_theta, Es_phi, Hs_theta, Hs_phi = \
-        mie._scat_fields_complex_medium(m, x, thetas, kd, near_field=True)
-    # _scat_fields_complex_medium() omits the factor k/(omega mu) in the
-    # magnetic field (B&H eq. 4.45), so the radial Poynting vector carries a
-    # factor conj(k)/(omega mu).  Dividing by the incident intensity at the
-    # center, which carries Re(k)/(omega mu), leaves conj(k)/Re(k), which is
-    # conj(kd)/Re(kd) because d is real.
+    _, xi = mie_specfuncs.riccati_psi_xi(kd, nstop)
+    hn = xi[..., 1:]/kd
+    hn_deriv = (xi[..., :-1] - n*hn)/kd
+    # add an axis for theta before the axis for order
+    hn = hn[..., np.newaxis, :]
+    hn_deriv = hn_deriv[..., np.newaxis, :]
+
+    # scattered fields in the scattering-plane basis (B&H eqs. 4.45 and 4.50),
+    # omitting the incident field amplitude, the factors cos(phi) and sin(phi),
+    # and the factor k/(omega mu) in the magnetic field
+    Es_theta = np.sum(En*(1j*al*taus*hn_deriv - bl*pis*hn), axis=-1)
+    Es_phi = np.sum(En*(-1j*al*pis*hn_deriv + bl*taus*hn), axis=-1)
+    Hs_theta = np.sum(En*(1j*bl*taus*hn_deriv - al*pis*hn), axis=-1)
+    Hs_phi = np.sum(En*(1j*bl*pis*hn_deriv - al*taus*hn), axis=-1)
+
+    # Because the magnetic fields omit k/(omega mu), the radial Poynting
+    # vector carries a factor conj(k)/(omega mu).  Dividing by the incident
+    # intensity at the center, which carries Re(k)/(omega mu), leaves
+    # conj(k)/Re(k), which is conj(kd)/Re(kd) because d is real.
     factor = np.conj(kd)/kd.real
     # calculate intensity and multiply by |kd|^2 so that resulting
     # values can be dimensionalized by multiplying by 1/|k|^2

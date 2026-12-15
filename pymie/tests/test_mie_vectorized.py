@@ -383,8 +383,6 @@ class TestVectorizedInternalFunctions():
         tested by `test_vectorized_cross_sections_complex_medium()`
     _cross_sections_complex_medium_sudiarta() :
         tested by `test_vectorized_cross_sections_complex_medium()`
-    _scat_fields_complex_medium() :
-        * vectorization not yet tested
     integrate_intensity() :
         tested by `test_vectorized_angular_functions()`
     amplitude_scattering_matrix() :
