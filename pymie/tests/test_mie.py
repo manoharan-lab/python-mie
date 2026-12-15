@@ -20,7 +20,7 @@ Tests for the mie module
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 """
 
-from .. import Quantity, index_ratio, size_parameter, np, mie
+from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
 from numpy.testing import (assert_almost_equal, assert_array_almost_equal,
                            assert_allclose, assert_equal)
 import pytest
@@ -387,174 +387,95 @@ def test_multilayer_absorbing_spheres():
     assert_array_almost_equal(cross_sections_multi_real[4],
                               cross_sections_multi_imag[4])
 
-def test_cross_section_Fu():
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium
-    wavelen = Quantity('500.0 nm')
-    radius = Quantity('200.0 nm')
-    n_particle = 1.59
 
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat1, cext1, cabs1, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi*n_matrix1/wavelen
-    cscat1 = cscat1/k1**2
-    cext1 = cext1/k1**2
-    cabs1 = cabs1/k1**2
+@pytest.mark.parametrize("method", ["fu", "sudiarta"])
+@pytest.mark.parametrize("n_particle, n_matrix, wavelen, radius", [
+    (1.59, 1.33, Quantity('500.0 nm'), Quantity('200.0 nm')),
+    (1.59 + 0.01j, 1.33, Quantity('500.0 nm'), Quantity('200.0 nm')),
+    (1.5 + 0.01j, 1.0, Quantity('400.0 nm'), Quantity('150.0 nm'))],
+    ids=lambda value: (f"{value.to('nm').magnitude:g}nm"
+                       if isinstance(value, Quantity) else None))
+def test_cross_sections_fu_sudiarta_nonabsorbing_medium(method, n_particle,
+                                                        n_matrix, wavelen,
+                                                        radius):
+    """Tests that the Fu and Sudiarta cross sections match the Mie cross
+    sections when there is no absorption in the medium, for nonabsorbing and
+    absorbing particles.
 
-    # Fu cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    x_scat = size_parameter(wavelen, n_particle, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-    internal_coeffs = mie._internal_coeffs(m2, x2, nstop)
+    """
+    m = index_ratio(n_particle, n_matrix)
+    x = size_parameter(wavelen, n_matrix, radius)
+    cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
 
-    cscat2,cabs2,cext2 = mie._cross_sections_complex_medium_fu(coeffs[0],coeffs[1],
-                                                               internal_coeffs[0],
-                                                               internal_coeffs[1],
-                                                               radius, n_particle,
-                                                               n_matrix2, x_scat,
-                                                               x2, wavelen)
+    nstop = mie._nstop(x)
+    coeffs = mie._scatcoeffs(m, x, nstop)
+    if method == "fu":
+        internal_coeffs = mie._internal_coeffs(m, x, nstop)
+        cross_sections = mie._cross_sections_complex_medium_fu(
+            *coeffs, *internal_coeffs, m, x)
+    else:
+        cross_sections = mie._cross_sections_complex_medium_sudiarta(
+            *coeffs, x)
 
-    assert_almost_equal(cscat1.to('um^2').magnitude, cscat2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs1.to('um^2').magnitude, cabs2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext1.to('um^2').magnitude, cext2.to('um^2').magnitude, decimal=6)
-
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium and there is absorption in the particle
-    n_particle2 = 1.59 + 0.01j
-
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle2, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat3, cext3, cabs3, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat3 = cscat3/k1**2
-    cext3 = cext3/k1**2
-    cabs3 = cabs3/k1**2
-
-    # Fu cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle2, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    x_scat = size_parameter(wavelen, n_particle2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-    internal_coeffs = mie._internal_coeffs(m2, x2, nstop)
-
-    cscat4,cabs4,cext4 = mie._cross_sections_complex_medium_fu(coeffs[0],coeffs[1],
-                                                               internal_coeffs[0],
-                                                               internal_coeffs[1],
-                                                               radius, n_particle2,
-                                                               n_matrix2, x_scat,
-                                                               x2, wavelen)
-
-    assert_almost_equal(cscat3.to('um^2').magnitude, cscat4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs3.to('um^2').magnitude, cabs4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext3.to('um^2').magnitude, cext4.to('um^2').magnitude, decimal=6)
-
-def test_cross_section_Sudiarta():
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium
-    wavelen = Quantity('500.0 nm')
-    radius = Quantity('200.0 nm')
-    n_particle = 1.59
-
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat1, cext1, cabs1, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat1 = cscat1/k1**2
-    cext1 = cext1/k1**2
-    cabs1 = cabs1/k1**2
-
-    # Sudiarta cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-
-    cscat2, cabs2, cext2 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                       coeffs[1],
-                                                                       x2, radius)
-
-    assert_almost_equal(cscat1.to('um^2').magnitude, cscat2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs1.to('um^2').magnitude, cabs2.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext1.to('um^2').magnitude, cext2.to('um^2').magnitude, decimal=6)
-
-    # Test that the cross sections match the Mie cross sections when there is
-    # no absorption in the medium and there is absorption in the particle
-    n_particle2 = 1.59 + 0.01j
-
-    # Mie cross sections
-    n_matrix1 = 1.33
-    m1 = index_ratio(n_particle2, n_matrix1)
-    x1 = size_parameter(wavelen, n_matrix1, radius)
-    cscat3, cext3, cabs3, _, _ = mie.calc_cross_sections(m1, x1)
-    k1 = 2*np.pi* n_matrix1/wavelen
-    cscat3 = cscat3/k1**2
-    cext3 = cext3/k1**2
-    cabs3 = cabs3/k1**2
-
-    # Sudiarta cross sections
-    n_matrix2 = 1.33
-    m2 = index_ratio(n_particle2, n_matrix2)
-    x2 = size_parameter(wavelen, n_matrix2, radius)
-    nstop = mie._nstop(x2)
-    coeffs = mie._scatcoeffs(m2, x2, nstop)
-
-    cscat4, cabs4, cext4 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                       coeffs[1],
-                                                                       x2, radius)
-
-    assert_almost_equal(cscat3.to('um^2').magnitude, cscat4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cabs3.to('um^2').magnitude, cabs4.to('um^2').magnitude, decimal=6)
-    assert_almost_equal(cext3.to('um^2').magnitude, cext4.to('um^2').magnitude, decimal=6)
+    # The Fu and Sudiarta cross sections are calculated from different sums
+    # than the Mie cross sections, so they agree only to within rounding error
+    # accumulated over the sums. The absorption cross section of a nonabsorbing
+    # particle is zero, so we also set an absolute tolerance relative to cext.
+    assert_allclose(cross_sections, (cscat, cext, cabs), rtol=1e-13,
+                    atol=1e-13*cext.item())
 
 
+@pytest.mark.parametrize("n_medium", [1.33, 1.33 + 1e-5j,
+                                      1.33 + 0.1j, 1.33 + 1j])
 @pytest.mark.parametrize("material, n_particle, wavelen, radius",
                          ABSORBING_PARTICLES,
                          ids=lambda value: (f"{value.to('nm').magnitude:g}nm"
                                             if isinstance(value, Quantity)
                                             else None))
 def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
-                                                       wavelen, radius):
+                                                       wavelen, radius,
+                                                       n_medium):
     """Tests that the Fu and Sudiarta methods give the same cross sections for
-    strongly absorbing particles in a nonabsorbing medium.  Fu's method
-    evaluates the Riccati-Bessel function psi_n at the particle's complex size
-    parameter, which can have a large imaginary part, whereas Sudiarta's method
-    does not.
+    strongly absorbing particles in nonabsorbing, weakly absorbing, and
+    strongly absorbing media. Fu's method evaluates the Riccati-Bessel function
+    psi_n at the particle's complex size parameter, which can have a large
+    imaginary part, whereas Sudiarta's method does not.
 
     Written with help from Claude Opus 5.5.
 
     """
-    n_medium = 1.33
     m = index_ratio(n_particle, n_medium)
     x = size_parameter(wavelen, n_medium, radius)
-    x_scat = size_parameter(wavelen, n_particle, radius)
 
     nstop = mie._nstop(np.abs(x))
     coeffs = mie._scatcoeffs(m, x, nstop)
     internal_coeffs = mie._internal_coeffs(m, x, nstop)
 
     cross_sections_fu = mie._cross_sections_complex_medium_fu(
-        coeffs[0], coeffs[1], internal_coeffs[0], internal_coeffs[1], radius,
-        n_particle, n_medium, x_scat, x, wavelen)
+        *coeffs, *internal_coeffs, m, x)
     cross_sections_sudiarta = mie._cross_sections_complex_medium_sudiarta(
-        coeffs[0], coeffs[1], x, radius)
+        *coeffs, x)
 
-    # scattering, absorption, and extinction cross sections
-    for c_fu, c_sudiarta in zip(cross_sections_fu, cross_sections_sudiarta):
-        assert_allclose(c_fu.to("um^2").magnitude,
-                        c_sudiarta.to("um^2").magnitude, rtol=1e-12)
+    assert_allclose(cross_sections_fu, cross_sections_sudiarta, rtol=1e-12)
+
+
+def test_incident_power_factor():
+    """Tests that F(u) = [1 + (u - 1) exp(u)]/u^2 matches its Taylor expansion
+    at small u, where the closed form loses precision, and that the series and
+    the closed form agree where the calculation switches between them (u = 1).
+    """
+    # F(u) = 1/2 + u/3 + u^2/8 + O(u^3).  At u <= 1e-6, the neglected terms are
+    # less than 1e-19 relative to F, so the tolerance is set by rounding.
+    u = np.array([0, 1e-12, 1e-6])
+    assert_allclose(mie._incident_power_factor(u), 1/2 + u/3 + u**2/8,
+                    rtol=1e-15)
+
+    # Near u = 1, the closed form has no significant cancellation, and the
+    # truncation error of the series is below rounding, so both should agree to
+    # within a few rounding errors
+    u = np.array([1 - 1e-9, 1 + 1e-9])
+    closed_form = (1 + (u - 1) * np.exp(u)) / u**2
+    assert_allclose(mie._incident_power_factor(u), closed_form, rtol=1e-14)
 
 
 def test_pis_taus():
@@ -635,156 +556,238 @@ def near_field_intensity(m, x, thetas, kd):
     multiplying by 1/|k|^2.
 
     This calculation was formerly an option (near_field=True) of
-    diff_scat_intensity(). We keep it here to test that the scattering cross
-    sections of Fu and Sudiarta in an absorbing medium include the near fields.
-    We didn't use the near-field intensity because, as Annie noted in the
-    docstring for diff_scat_intensity(): "Often, the full solutions that
+    diff_scat_intensity(), and the fields were calculated by
+    _scat_fields_complex_medium(). We keep it here to test that the scattering
+    cross sections of Fu and Sudiarta in an absorbing medium include the near
+    fields. We didn't use the near-field intensity because, as Annie noted in
+    the docstring for diff_scat_intensity(): "Often, the full solutions that
     include the near fields aren't wanted, for example when the total cross
     section calculation includes the structure factor, and the combination of
     the angle-dependent differential cross section multiplied by the structure
     factor gives very high cross sections at the surface of the particle."
 
     """
+    nstop = mie._nstop(x.max())
+    n = np.arange(1, nstop + 1)
+    al, bl = mie._scatcoeffs(m, x, nstop)
+    # add an axis for theta before the axis for order
+    al = al[..., np.newaxis, :]
+    bl = bl[..., np.newaxis, :]
+    pis, taus = mie._pis_and_taus(nstop, thetas)
+    En = 1j**n * (2*n + 1) / (n*(n + 1))
+
+    # spherical Hankel function h_n(kd) = xi_n(kd)/kd and [kd h_n(kd)]'/kd,
+    # where xi_n is the Riccati-Bessel function and xi_n' = xi_{n-1} - n h_n
     kd = np.atleast_1d(kd)[..., np.newaxis]
-    # calculate scattered fields in scattering plane coordinate system
-    Es_theta, Es_phi, Hs_theta, Hs_phi = \
-        mie._scat_fields_complex_medium(m, x, thetas, kd, near_field=True)
+    _, xi = mie_specfuncs.riccati_psi_xi(kd, nstop)
+    hn = xi[..., 1:]/kd
+    hn_deriv = (xi[..., :-1] - n*hn)/kd
+    # add an axis for theta before the axis for order
+    hn = hn[..., np.newaxis, :]
+    hn_deriv = hn_deriv[..., np.newaxis, :]
+
+    # scattered fields in the scattering-plane basis (B&H eqs. 4.45 and 4.50),
+    # omitting the incident field amplitude, the factors cos(phi) and sin(phi),
+    # and the factor k/(omega mu) in the magnetic field
+    Es_theta = np.sum(En*(1j*al*taus*hn_deriv - bl*pis*hn), axis=-1)
+    Es_phi = np.sum(En*(-1j*al*pis*hn_deriv + bl*taus*hn), axis=-1)
+    Hs_theta = np.sum(En*(1j*bl*taus*hn_deriv - al*pis*hn), axis=-1)
+    Hs_phi = np.sum(En*(1j*bl*pis*hn_deriv - al*taus*hn), axis=-1)
+
+    # Because the magnetic fields omit k/(omega mu), the radial Poynting
+    # vector carries a factor conj(k)/(omega mu).  Dividing by the incident
+    # intensity at the center, which carries Re(k)/(omega mu), leaves
+    # conj(k)/Re(k), which is conj(kd)/Re(kd) because d is real.
+    factor = np.conj(kd)/kd.real
     # calculate intensity and multiply by |kd|^2 so that resulting
     # values can be dimensionalized by multiplying by 1/|k|^2
-    I_par = (Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
-    I_perp = (-Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
+    I_par = (factor * Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
+    I_perp = (-factor * Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
 
     # for unpolarized light, half the incident intensity is in each
     # polarization channel
     return np.stack([I_par, I_perp], axis=-1) / 2
 
 
-def test_cross_section_complex_medium():
-
-    # test that the cross sections calculated with the Mie solutions in absorbing
-    # medium match the far-field Mie solutions and Sudiarta and Fu's solutions
-    # when there is no absorption in the medium
-
-    # set parameters
+# The value for the weakly absorbing case changed by -3e-7 when the incident
+# power factor at small Im(kd) was evaluated instead of set to its limit.
+@pytest.mark.parametrize("n_matrix, distance, cscat_old", [
+    (1.0, Quantity(10000.0, 'nm'), Quantity(0.15417313385938064, "um^2")),
+    (1.0 + 1e-7j, Quantity(150.0, 'nm'),
+     Quantity(0.1541730572757398, "um^2"))])
+def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
+                                                 cscat_old):
+    """Tests that integrating the intensity from calc_ang_scat() with kd gives
+    the Mie scattering cross section when there is no absorption, or almost no
+    absorption, in the medium.
+    """
     wavelen = Quantity('400.0 nm')
-    n_particle = 1.5+0.01j
-    n_matrix = 1.0
-    radius = Quantity(150.0,'nm')
+    n_particle = 1.5 + 0.01j
+    radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 1000)
-    distance = Quantity(10000.0,'nm')
-
 
     m = index_ratio(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
     x = size_parameter(wavelen, n_matrix, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
-
-    # With far-field Mie solutions
     cscat_mie = mie.calc_cross_sections(m, x)[0]
-    k = 2*np.pi*n_matrix/wavelen
 
-    # With Sudiarta
-    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                 coeffs[1],
-                                                                 x, radius)[0]
-    # With Fu
-    x_scat = size_parameter(wavelen, n_particle, radius)
-    internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu = mie._cross_sections_complex_medium_fu(coeffs[0], coeffs[1],
-                                                     internal_coeffs[0],
-                                                     internal_coeffs[1],
-                                                     radius, n_particle,
-                                                     n_matrix, x_scat, x,
-                                                     wavelen)[0]
-    # With Mie solutions in absorbing medium
-    rho_scat = (k*distance).to("").magnitude
-    I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
-    cscat_exact = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                          polarization=mie.UNPOLARIZED)
-    cscat_exact_dimensional = (cscat_exact/np.abs(k)**2).to("um^2")
+    kd = (k*distance).to("").magnitude
+    I_parperp = mie.calc_ang_scat(m, x, theta, kd=kd)
+    cscat = mie.integrate_intensity(I_parperp, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
+    cscat_dimensional = (cscat/np.abs(k)**2).to("um^2")
 
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_exact_old = Quantity(0.15417313385938064, "um^2")
-    # reduced tolerance from 1e-15 to 1e-13 to avoid failing tests from
-    # rounding errors introduced by changing special function implementations
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_exact_old.magnitude, rtol=1e-13)
+    # check that intensity equations without the asymptotic form of the
+    # spherical Hankel equations (because they simplify when the fields are
+    # multiplied by their conjugates to get the intensity) match the old result
+    # before simplifying. We reduced the tolerance from 1e-15 to 1e-13 to avoid
+    # failing tests from rounding errors introduced by changing special
+    # function implementations
+    assert_allclose(cscat_dimensional.magnitude, cscat_old.magnitude,
+                    rtol=1e-13)
 
-    assert_allclose(cscat_exact, cscat_mie, rtol=1e-5)
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_sudiarta.to('um^2').magnitude, rtol=1e-5)
-    assert_allclose(cscat_exact_dimensional.magnitude,
-                    cscat_fu.to('um^2').magnitude, rtol=1e-5)
+    # the integration over theta uses the trapezoid rule on 1000 points, which
+    # gives a relative error of 3e-6
+    assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
-    # test that the cross sections calculated with the full Mie solutions
-    # match the near field Sudiarta and Fu's solutions when there is absorption
-    # in the medium
-    n_matrix = 1.0+0.001j
-    distance = Quantity(radius.magnitude,'nm')
+def test_integrate_intensity_weakly_absorbing_medium():
+    """Tests that in a weakly absorbing medium, integrate_intensity() divides
+    the integrated intensity by 2F(u), where u = 2 Im(kd) and F(u) accounts for
+    the attenuation of the incident beam across the sphere (see
+    _incident_power_factor()).
+    """
+    m = np.array([[1.5/1.33]])
+    x = np.array([[3.0]])
+    theta = np.linspace(0, np.pi, 100)
+    dscat = mie.calc_ang_scat(m, x, theta)
+    sigma_nonabsorbing = mie.integrate_intensity(dscat, theta,
+                                                 polarization=mie.UNPOLARIZED)
+
+    # values of Im(kd) on both sides of 1e-6
+    u = np.array([1e-8, 1e-6, 2e-6, 1e-5, 1e-4])
+    kd = 10 + 0.5j*u
+    sigma = mie.integrate_intensity(dscat, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
+
+    # F(u) = 1/2 + u/3 + u^2/8 + u^3/30 + O(u^4).  At u <= 1e-4, the neglected
+    # terms are less than 1e-18 relative to F, so the tolerance is set by
+    # rounding.
+    F = 1/2 + u/3 + u**2/8 + u**3/30
+    assert_allclose(sigma/sigma_nonabsorbing, 1/(2*F), rtol=1e-14)
+
+
+@pytest.mark.parametrize("n_matrix", [1.0 + 0.001j, 1.33 + 0.2j])
+def test_near_field_flux_absorbing_medium(n_matrix):
+    """Tests that integrating the radial component of the Poynting vector of
+    the scattered field, including the near fields, over the particle surface
+    gives the Sudiarta scattering cross section in an absorbing medium. (The
+    Fu cross section agrees with Sudiarta's; see
+    test_cross_sections_fu_sudiarta_absorbing_particle().)
+
+    """
+    wavelen = Quantity('400.0 nm')
+    n_particle = 1.5 + 0.01j
+    radius = Quantity(150.0, 'nm')
+    theta = np.linspace(0, np.pi, 10000)
 
     m = index_ratio(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
     x = size_parameter(wavelen, n_matrix, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
+    coeffs = mie._scatcoeffs(m, x, mie._nstop(np.abs(x)))
+    cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(*coeffs,
+                                                                 x)[0]
 
-    # With Sudiarta
-    cscat_sudiarta2 = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                  coeffs[1], x,
-                                                                  radius)[0]
-    # With Fu
-    x_scat = size_parameter(wavelen, n_particle, radius)
-    internal_coeffs = mie._internal_coeffs(m, x, nstop)
-    cscat_fu2 = mie._cross_sections_complex_medium_fu(coeffs[0], coeffs[1],
-                                                      internal_coeffs[0],
-                                                      internal_coeffs[1],
-                                                      radius, n_particle,
-                                                      n_matrix, x_scat, x,
-                                                      wavelen)[0]
-    # With full Mie solutions that include the near fields
-    rho_scat = (k*distance).to("").magnitude
-    I_parperp = near_field_intensity(m, x, theta, rho_scat)
-    cscat_exact2 = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                           polarization=mie.UNPOLARIZED)
-    cscat_exact2_dimensional = (cscat_exact2/np.abs(k)**2).to("um^2")
+    kd = (k*radius).to("").magnitude
+    I_parperp = near_field_intensity(m, x, theta, kd)
+    cscat = mie.integrate_intensity(I_parperp, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
 
-    assert_allclose(cscat_exact2_dimensional.magnitude,
-                    cscat_sudiarta2.to("um^2").magnitude, rtol=1e-4)
-    assert_allclose(cscat_exact2_dimensional.magnitude,
-                    cscat_fu2.to("um^2").magnitude, rtol=1e-4)
+    # the integration over theta uses the trapezoid rule on 10000 points,
+    # which gives a relative error of 3e-8
+    assert_allclose(cscat, cscat_sudiarta, rtol=1e-6)
 
-    # test that the cross sections calculated with the full Mie solutions
-    # match the far-field Mie solutions when the matrix absorption is close to 0
-    n_matrix = 1.0+0.0000001j
-    m = index_ratio(n_particle, n_matrix)
-    k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
-    rho_scat = (k*distance).to("").magnitude
 
-    # With full Mie solutions
-    I_parperp = mie.calc_ang_scat(m, x, theta, kd=rho_scat)
+@pytest.mark.parametrize("n_particle, n_matrix, radius", [
+    (1.5 + 0.01j, 1.33 + 0.05j, 150.0),
+    (1.0, 1.33 + 0.05j, 150.0),
+    (1.5, 1.33 + 0.2j, 150.0),
+    ([1.5, 1.2 + 0.01j], 1.33 + 0.05j, [100.0, 150.0])])
+def test_extinction_plane_detector(n_particle, n_matrix, radius):
+    """Tests that the extinction cross section in an absorbing medium equals
+    the power that the particle removes from the incident beam at a distant
+    plane detector, divided by the incident intensity at the detector.
 
-    cscat_exact3 = mie.integrate_intensity(I_parperp, theta, rho_scat,
-                                           polarization=mie.UNPOLARIZED)
-    cscat_exact3_dimensional = (cscat_exact3/np.abs(k)**2).to("um^2")
+    This is the definition of extinction from which B&H sec. 3.4 derive the
+    optical theorem; they evaluate the integral of the interference term in the
+    Poynting vector over the detector using a stationary-phase approximation.
+    Here, the goal is to test that calc_cross_sections() calculates the correct
+    extinction cross section in absorbing media, where the validity of the
+    stationary-phase approximation for a complex wavenumber has been disputed
+    [Mishchenko, Opt. Express 15(20): 13188 (2007)]. Accordingly, this test
+    evaluates the integral by brute-force numerical quadrature without using
+    the approximation.
 
-    # With far-field Mie solutions
-    cscat_mie3 = mie.calc_cross_sections(m, x)[0]
+    In an absorbing medium, the interference term decays with distance rho
+    from the axis, because the scattered wave travels farther through the
+    medium than the incident wave does.  The integral over the infinite plane
+    therefore converges, and we need to integrate only out to the value of rho
+    where the integrand is negligible.  In a nonabsorbing medium the integrand
+    oscillates without decaying, so it is not possible to use this
+    test for a nonabsorbing medium (test_optical_theorem() covers that case).
 
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_exact_old3 = Quantity(0.15417310571064319, "um^2")
-    # reduced tolerance from 1e-15 to 1e-13 to avoid failing tests from
-    # rounding errors introduced by changing special function implementations
-    assert_allclose(cscat_exact_old3.magnitude,
-                    cscat_exact3_dimensional.magnitude, rtol=1e-13)
+    """
+    wavelen = Quantity('400.0 nm')
+    m = index_ratio(np.array(n_particle), n_matrix)
+    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), 'nm'))
+    cext = mie.calc_cross_sections(m, x)[1]
 
-    assert_allclose(cscat_exact3, cscat_mie3, rtol=1e-5)
+    # The detector is far enough away that kz >> 1 and z >> radius, so that
+    # the scattered fields have their far-field forms.
+    k = (2*np.pi*n_matrix/wavelen).to('1/nm').magnitude
+    z = Quantity('5.0 m').to('nm').magnitude
+    # The scattered wave reaching the detector at a distance rho from the axis
+    # travels an extra path r - z (about rho^2/2z) relative to the incident
+    # wave, so the interference term decays as exp(-Im(k) rho^2/2z).  We
+    # integrate out to where this factor is exp(-30).  Because
+    # rho_max/z goes to 0 as z increases, the detector subtends a vanishing
+    # solid angle, as in the usual definition of extinction (B&H sec. 3.4).
+    rho = np.linspace(0, np.sqrt(60*z/k.imag), 20001)
+    r = np.sqrt(z**2 + rho**2)
+    theta = np.arctan2(rho, z)
+    cos_theta = z/r
+    S1, S2 = mie.amplitude_scattering_matrix(m, x, theta)
+
+    # Far-field scattered electric field for x-polarized incident light, in
+    # terms of S1 and S2 (B&H p. 111, the equations above eq. 4.74), written
+    # relative to the incident field at the detector, exp(ikz), as in B&H eq.
+    # 4.75.  The spherical-wave prefactor uses r - z = rho^2/(r + z) to avoid
+    # cancellation.
+    A = np.exp(1j*k*rho**2/(r + z))/(-1j*k*r)
+    # x component of the scattered electric field and y component of the
+    # scattered magnetic field, from
+    #   E_x = E_theta cos(theta) cos(phi) - E_phi sin(phi)
+    #   H_y = H_theta cos(theta) sin(phi) + H_phi cos(phi),
+    # averaged analytically over the azimuthal angle phi, which replaces
+    # cos(phi)^2 and sin(phi)^2 by 1/2.  The magnetic field is k/(omega mu)
+    # times r_hat x E (B&H eq. 4.59).  We set omega mu = 1, because it cancels
+    # between the flux and the incident intensity.
+    Esx = A*(S2*cos_theta + S1)/2
+    Hsy = k*A*(S2 + S1*cos_theta)/2
+
+    # z component of the interference term of the Poynting vector,
+    # (1/2) Re(E_i x H_s* + E_s x H_i*), with E_i = x and H_i = k y
+    # (B&H eq. 3.35)
+    flux = 0.5*np.real(np.conj(Hsy) + np.conj(k)*Esx)
+    # The interference term reduces the power reaching the detector, so the
+    # power removed by the particle is minus its integral over the plane.
+    power_removed = -np.trapezoid(flux*2*np.pi*rho, rho, axis=-1)
+    # incident intensity at the detector, (1/2) Re(E_i x H_i*) . z_hat
+    incident_intensity = 0.5*np.real(np.conj(k))
+    cext_detector = power_removed/incident_intensity * np.abs(k)**2
+
+    # Quadrature error dominates, up to 2e-5 (as measured by Claude)
+    assert_allclose(cext, cext_detector, rtol=1e-4)
 
 
 def test_multilayer_complex_medium():

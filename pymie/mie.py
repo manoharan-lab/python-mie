@@ -135,10 +135,10 @@ sphere," Applied Optics 42, 1710-1720 (2003).
 .. moduleauthor:: Sofia Magkiriadou <sofia@physics.harvard.edu>
 """
 import numpy as np
-from scipy.special import spherical_jn, spherical_yn
+from scipy.special import factorial
 
 from . import Quantity, index_ratio, mie_specfuncs
-from . import size_parameter, ureg
+from . import size_parameter
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
 
 # Polarization states of the incident light, for calc_ang_scat() and
@@ -277,12 +277,11 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # Multiply by a factor that accounts for the dependence of the intensity on
     # the distance away d from the scatterer, which is necessary when the
     # medium is absorbing. The factor is derived from the multiplication of the
-    # exponential term (the asymptotic form at large d of the spherical Hankel
-    # equations, which account for near fields -- see
-    # _scat_fields_complex_medium()) with its conjugate, assuming that k can be
-    # complex. The form reduces down to 1/(kd)^2 when k is real, which is the
-    # factor usually used to get the final intensity in a non-absorbing medium
-    # (p. 113 of Bohren and Huffman).
+    # exponential term in the asymptotic form of the spherical Hankel function
+    # at large d (p. 94 of Bohren and Huffman) with its conjugate, assuming
+    # that k can be complex. The form reduces down to 1/(kd)^2 when k is real,
+    # which is the factor usually used to get the final intensity in a
+    # non-absorbing medium (p. 113 of Bohren and Huffman).
     if kd is not None:
         # add axes corresponding to theta and polarization
         kd = np.atleast_1d(kd)[..., np.newaxis, np.newaxis]
@@ -384,18 +383,37 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
     -------
     cscat, cext, cabs, cback, g : ndarray, each with shape (...)
         Dimensionless scattering, extinction, absorption, and backscattering
-        cross sections (k^2 times the dimensional cross sections), and the
+        cross sections (|k|^2 times the dimensional cross sections), and the
         asymmetry parameter g = <cos theta>.  Each has the shape of the
         leading axes of m and x.
 
     Notes
     -----
     To recover the dimensional cross-sections, multiply the returned
-    cross-sections by 1/k^2, where k is the wavevector in *media*. The
+    cross-sections by 1/|k|^2, where k is the wavevector in *media*. The
     asymmetry parameter is dimensionless and needs no scaling.
 
-    The absorption cross section is determined from conservation of energy:
+    In an absorbing medium, k is complex, and the extinction cross section is
+    C_ext = 4 pi Re[S(0)/k^2], where S(0) is the forward-scattering amplitude
+    (Bohren and Gilra, J. Colloid Interface Sci. 72(2): 215-221 (1979), eq.
+    11).  The real part is taken after dividing by the complex k^2.
+
+    The absorption cross section is
         cabs = cext - cscat
+    In a nonabsorbing medium, this follows from conservation of energy.  In an
+    absorbing medium, it is the change in absorption relative to the medium
+    without the particle, and it can be negative.
+
+    In an absorbing medium, cscat, cback, and g are far-field quantities. cscat
+    is the integral of the far-field scattered intensity, extrapolated back to
+    the center of the particle without attenuation, divided by the incident
+    intensity at the center. This is the scaled scattering cross section from
+    Yang et al., Appl. Opt. 41(15): 2740-2759 (2002), eq. 28a, which enters the
+    radiative transfer equation in an absorbing medium (Yang eqs. 29-33).
+    cback and g are calculated from the same far-field amplitudes. These
+    quantities differ from those calculated at the particle surface in
+    _cross_sections_complex_medium_fu() and
+    _cross_sections_complex_medium_sudiarta().
 
     The backscattering cross-section is 1/(4*pi) times the radar backscattering
     cross-section; that is, it corresponds to the differential scattering
@@ -431,15 +449,15 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
         nstop = _nstop(x.max())
     albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
 
-    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1])
+    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
     # convert sums from _cross_sections() to dimensionless cross sections
-    # (k^2 times the dimensional cross sections).  See docstring for why we use
-    # pi for the backscattering cross section and 2 pi for the others.
+    # (|k|^2 times the dimensional cross sections). See docstring for why we
+    # use pi for the backscattering cross section and 2 pi for the others.
     cscat = 2*np.pi * cscat_sum
     cext = 2*np.pi * cext_sum
     cback = np.pi * cback_sum
 
-    cabs = cext - cscat # conservation of energy
+    cabs = cext - cscat
 
     # _asymmetry_parameter returns g*Q_sca*x^2/4.  cscat is k^2 times the
     # dimensional cross-section.  So asymmetry parameter is
@@ -474,18 +492,16 @@ def calc_efficiencies(m, x):
     Efficiencies are cross sections divided by the geometric cross section
     pi a^2 of the particle, where a is the outer radius.  Here, the
     dimensionless cross sections from calc_cross_sections() are divided by
-    pi x^2, where x is the size parameter of the outer layer.
+    pi |x|^2, where x is the size parameter of the outer layer.
 
     The backscattering efficiency is 1/(4*pi) times the radar backscattering
     efficiency (B&H p. 122); that is, it corresponds to the differential
     scattering cross section in the backscattering direction divided by the
     geometric cross section.
 
-    This function is intended for particles in non-absorbing media (real x).
-    For absorbing media, use the functions for absorbing media instead. It is
-    possible to pass a complex x to this function, and the function will divide
-    the cross-sections from calc_cross_sections() by pi |x|^2, but the results
-    are not physical efficiencies.
+    In an absorbing medium (complex x), the efficiencies have the same meaning
+    as the cross sections from calc_cross_sections() (see its Notes).  In
+    particular, the extinction efficiency can be negative.
 
     """
     cscat, cext, _, cback, _ = calc_cross_sections(m, x)
@@ -659,42 +675,6 @@ def calc_dwell_time(radius, n_medium, n_particle, wavelen,
     dwell_time = W/(cscat*c)
 
     return dwell_time
-
-
-# TODO: document and test the correctness of this function, or delete (it is
-# not currently used anywhere)
-@ureg.check('[length]', None, None, '[length]', None, None)
-def calc_reflectance(radius, n_medium, n_particle, wavelen,
-                     min_angle=np.pi/2, num_angles=50):
-
-    m = index_ratio(n_particle, n_medium)
-    x = size_parameter(wavelen, n_medium, radius)
-    wavelen_media = wavelen/n_medium
-    # geometric cross section is defined by outermost radius
-    if np.isscalar(radius):
-        rmax = radius
-    else:
-        rmax = radius.max()
-    geometric_cross_sec = np.pi*rmax**2
-
-    thetas = np.linspace(min_angle, np.pi, num_angles)
-    # calculate reflectance cross section
-    if np.any(np.imag(x) > 0):
-        distance = rmax
-        k = np.atleast_1d(2*np.pi/wavelen_media)
-        kd = (k*distance).to("").magnitude
-        diff_cscat = calc_ang_scat(m, x, thetas, kd)
-        refl_cscat = integrate_intensity(diff_cscat, thetas, kd,
-                                         polarization=UNPOLARIZED)
-        refl_cscat = refl_cscat/k**2
-    else:
-        refl_cscat = calc_integrated_cross_section(m, x, thetas)
-        refl_cscat = wavelen_media**2/4/np.pi/np.pi * refl_cscat
-
-    reflectance = ((refl_cscat/geometric_cross_sec).to('')
-                   / wavelen_media**2)
-
-    return reflectance
 
 
 # Mie functions used internally
@@ -957,9 +937,8 @@ def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     Applied Optics (1990).
 
     These coefficients are used to calculate absorption from the internal
-    fields (`_cross_sections_complex_medium_fu()`,
-    `diff_abs_intensity_complex_medium()`), which is needed only for particles
-    in an absorbing medium.
+    fields (`_cross_sections_complex_medium_fu()`), which is needed only for
+    particles in an absorbing medium.
 
     """
     if x.shape[-1] > 1:
@@ -1105,27 +1084,36 @@ def _asymmetry_parameter(al, bl):
     return selfterm + crossterm
 
 
-def _cross_sections(al, bl):
-    '''
-    Calculates scattering, extinction, and backscattering cross sections
-    given arrays of Mie scattering coefficients al and bl.
+def _cross_sections(al, bl, x):
+    """Calculates scattering, extinction, and backscattering cross sections
+    given arrays of Mie scattering coefficients al and bl and the size
+    parameters x of the layers (only the outer layer is used).
 
-    See Bohren & Huffman eqns. 4.61 and 4.62.
+    See Bohren & Huffman eqns. 4.61 and 4.62.  In an absorbing medium, the
+    extinction sum is multiplied by conj(x)/x before taking the real part, so
+    that it corresponds to C_ext = 4 pi Re[S(0)/k^2] (Bohren and Gilra, eq. 11;
+    see calc_cross_sections()).  In a nonabsorbing medium, conj(x)/x = 1.
 
-    The output omits a scaling prefactor of 2 * pi / k^2 = lambda_media^2/2/pi
-    for the scattering and extinction cross sections and a factor of pi/k^2 for
-    the backscattering cross section.  Note that the backscattering cross
-    section returned is the radar cross section in B&H divided by 4 pi, to get
-    values that correspond to the differential scattering cross-section in the
+    The output omits a scaling prefactor of 2 * pi / |k|^2 for the scattering
+    and extinction cross sections and a factor of pi/|k|^2 for the
+    backscattering cross section. Note that the backscattering cross section
+    returned is the radar cross section in B&H divided by 4 pi, to get values
+    that correspond to the differential scattering cross-section in the
     backscattering direction.
-    '''
+
+    """
     lmax = al.shape[-1]
 
     l = np.arange(lmax) + 1
     prefactor = (2. * l + 1.)
 
     cscat = (prefactor * (np.abs(al)**2 + np.abs(bl)**2)).sum(axis=-1)
-    cext = (prefactor * np.real(al + bl)).sum(axis=-1)
+    x_outer = x[..., -1]
+
+    # general formula for both nonabsorbing and absorbing media.  From
+    # Bohren and Gilra, eq. 11
+    cext = np.real(np.conj(x_outer)/x_outer
+                   * (prefactor * (al + bl)).sum(axis=-1))
 
     # see p. 122 and discussion in that section. The formula on p. 122
     # calculates the backscattering cross-section according to the traditional
@@ -1138,299 +1126,188 @@ def _cross_sections(al, bl):
     return cscat, cext, cback
 
 
-def _cross_sections_complex_medium_fu(al, bl, cl, dl, radius, n_particle,
-                                      n_medium, x_scatterer, x_medium,
-                                      wavelen):
-    '''
-    Calculates dimensional scattering, absorption, and extinction cross
+def _incident_power_factor(u):
+    """Calculates F(u) = [1 + (u - 1) exp(u)]/u^2, which accounts for the
+    attenuation of the incident beam across a sphere in an absorbing medium.
+
+    The incident power that crosses the illuminated hemisphere of the sphere
+    is 2 F(u) times the incident intensity at the center of the sphere times
+    the geometric cross section, where u = 2 Im(x) and x is the size parameter
+    in the medium (see eq. 10 of Sudiarta and Chylek). F(u) goes to 1/2 as u
+    goes to 0, the nonabsorbing limit.
+
+    The closed form loses precision at small u because of cancellation, so for
+    u < 1 we use the Taylor series
+        F(u) = sum_{n=0}^inf (n + 1) u^n / (n + 2)!
+    We follow the recommendation of Claude Opus 5.5 to truncate after 18 terms,
+    so that the truncation error is below double-precision rounding.
+    """
+    u = np.asarray(u, dtype=float)
+    n = np.arange(18)
+    series = np.polynomial.polynomial.polyval(u, (n + 1) / factorial(n + 2))
+    with np.errstate(invalid='ignore'):
+        # calculation using the closed form. At u = 0 the closed form is 0/0.
+        # We will discard this value in the following np.where, but need
+        # np.errstate here to prevent 0/0 from raising a warning.
+        closed = (1 + (u - 1) * np.exp(u)) / u**2
+    return np.where(np.abs(u) < 1, series, closed)
+
+
+def _cross_sections_complex_medium_fu(al, bl, cl, dl, m, x):
+    """Calculates dimensionless scattering, extinction, and absorption cross
     sections for scatterers in an absorbing medium. This function does not
     handle multilayered particles.
 
-    al, bl: Mie scattering coefficients
-    cl, dl: Mie internal coefficients
-    radius: radius of the scatterer (Quantity in [length])
-    n_particle: refractive index of the scatterer
-    n_medium: refractive index of the medium in which scatterer is embedded
-    x_scatterer: size parameter using the particle's refractive index
-    x_medium: size parameter using the medium's refractive index
-    wavelen: wavelength of light in vacuum (Quantity in [length])
+    Parameters
+    ----------
+    al, bl : ndarray (complex), shape (..., nstop)
+        Mie scattering coefficients
+    cl, dl : ndarray (complex), shape (..., nstop)
+        Mie internal coefficients
+    m : ndarray, shape (..., 1)
+        complex relative refractive index (particle index divided by medium
+        index), with a last axis of length 1
+    x : ndarray, shape (..., 1)
+        size parameter (k times radius), using the medium's complex wavenumber
+        k, with a last axis of length 1
 
-    Reference
-    ---------
+    Returns
+    -------
+    cscat, cext, cabs : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, and absorption cross sections
+        (|k|^2 times the dimensional cross sections). Each has the shape of the
+        leading axes of m and x.
+
+    Notes
+    -----
+    The cross sections are calculated from the internal and scattered fields at
+    the particle surface, relative to the incident intensity averaged over the
+    illuminated hemisphere. cscat is the scattered power crossing the particle
+    surface. The inherent cross sections of Yang et al., Appl. Opt. 41(15):
+    2740-2759 (2002), which are relative to the incident intensity at the
+    center of the particle, are 2F times these, where F is calculated by
+    _incident_power_factor(). These cross sections describe the particle alone:
+    cabs is the power absorbed by the particle itself, which is never negative.
+    By contrast, calc_cross_sections() describes the change that the particle
+    makes in an absorbing medium: its cext and cabs are the extinction and
+    absorption relative to the medium without the particle, and both can be
+    negative.
+
+    References
+    ----------
     Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
     in an absorbing medium". Applied Optics, 40, 9 (2001).
 
-    '''
-    # ensure broadcasting will work correctly by adding axis corresponding to
-    # order (l)
-    num_wavelen = np.atleast_1d(wavelen).shape[0]
-    wavelen = np.reshape(wavelen, (num_wavelen, 1))
-
-    # if the imaginary part of the medium index is close to 0, then use the
-    # limit value of prefactor1 for the calculations
-    if n_medium.imag <= 1e-7:
-        prefactor1 = wavelen / (np.pi * radius**2 * n_medium.real)
-    else:
-        eta = 4*np.pi*radius*n_medium.imag/wavelen
-        prefactor1 = eta**2 * wavelen / (2*np.pi*radius**2*n_medium.real*
-                                        (1+(eta-1)*np.exp(eta)))
-
+    """
+    # The efficiencies in Fu and Sun are sums of Im(... / k) for scattering
+    # and Im(... / (m k)) for absorption, multiplied by
+    # lambda / (2 pi a^2 Re(n_medium) F(2 Im(x))).  Multiplying the cross
+    # sections by |k|^2 = k conj(k) makes the radius and wavelength cancel.
+    # The last axis of m and x broadcasts against the order (l).
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
-    prefactor2 = (2. * l + 1.)[np.newaxis, ...]
+    prefactor = ((2*l + 1) * np.pi
+                 / (x.real * _incident_power_factor(2*x.imag)))
 
-    # calculate the scattering efficiency
-    _, xi = mie_specfuncs.riccati_psi_xi(x_medium, lmax)
-    xishift = _shift_and_pad(xi)
+    # calculate the scattering cross section, using the recurrence
+    # xi'_l = xi_{l-1} - l xi_l/x (B&H eq. 4.88) for the derivative
+    _, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
+    xideriv = xi[..., :-1] - l*xi[..., 1:]/x
     xi = xi[..., 1:]
-    xishift = xishift[..., 1:]
 
-    bn = (np.abs(al)**2 * (xishift - l*xi/x_medium) * np.conj(xi) -
-          np.abs(bl)**2 * xi *
-          np.conj(xishift -  l*xi/x_medium)) / (2*np.pi*n_medium/wavelen)
-    qscat = np.sum(prefactor1 * prefactor2 * bn.imag, axis=-1)
+    bn = (np.abs(al)**2 * xideriv * np.conj(xi) -
+          np.abs(bl)**2 * xi * np.conj(xideriv)) * np.conj(x)
+    cscat = np.sum(prefactor * bn.imag, axis=-1)
 
-    # calculate the absorption and extinction efficiencies
+    # calculate the absorption cross section from the internal fields
+    x_scatterer = m * x
     psi, _ = mie_specfuncs.riccati_psi_xi(x_scatterer, lmax)
-    psishift = _shift_and_pad(psi)
+    psideriv = psi[..., :-1] - l*psi[..., 1:]/x_scatterer
     psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
 
-    an = (np.abs(cl)**2 * psi * np.conj(psishift - l*psi/x_scatterer) -
-          np.abs(dl)**2 * (psishift - l*psi/x_scatterer)*
-          np.conj(psi)) / (2*np.pi*n_particle/wavelen)
-    qabs = np.sum(prefactor1 * prefactor2 * an.imag, axis=-1)
-    qext = np.sum(prefactor1 * prefactor2 * (an+bn).imag, axis=-1)
+    an = (np.abs(cl)**2 * psi * np.conj(psideriv) -
+          np.abs(dl)**2 * psideriv * np.conj(psi)) * np.conj(x) / m
+    cabs = np.sum(prefactor * an.imag, axis=-1)
 
-    # calculate the cross sections
-    cscat = qscat * np.pi * radius**2
-    cabs = qabs * np.pi * radius**2
-    cext = qext * np.pi * radius**2
-
-    return(cscat, cabs, cext)
+    return cscat, cscat + cabs, cabs
 
 
-def _cross_sections_complex_medium_sudiarta(al, bl, x, radius):
-    '''
-    Calculates dimensional scattering, absorption, and extinction cross
+def _cross_sections_complex_medium_sudiarta(al, bl, x):
+    """Calculates dimensionless scattering, extinction, and absorption cross
     sections for scatterers in an absorbing medium.
 
-    al, bl: Mie scattering coefficients
-    x: size parameter using the medium's refractive index
-    radius: radius of the scatterer (Quantity in [length])
+    Multilayered particles are handled when al and bl are calculated, so that
+    this function needs only the size parameter of the outer layer.
 
-    Reference
-    ---------
+    Parameters
+    ----------
+    al, bl : ndarray (complex), shape (..., nstop)
+        Mie scattering coefficients
+    x : ndarray, shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost
+        first, where k is the complex wavenumber in the medium
+
+    Returns
+    -------
+    cscat, cext, cabs : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, and absorption cross sections
+        (|k|^2 times the dimensional cross sections). Each has the shape of the
+        leading axes of x.
+
+    Notes
+    -----
+    The cross sections are calculated from the power flowing through the
+    particle surface, relative to the incident intensity averaged over the
+    illuminated hemisphere (eq. 10 of Sudiarta and Chylek). They are the same
+    quantities as those calculated by _cross_sections_complex_medium_fu(); see
+    Notes therein for how these quantities relate to the inherent cross
+    sections of Yang et al. and to the extinction cross section returned by
+    calc_cross_sections().
+
+    References
+    ----------
     I. W. Sudiarta and P. Chylek, "Mie-scattering formalism for spherical
     particles embedded in an absorbing medium", J. Opt. Soc. Am. A, 18, 6
     (2001).
 
-    '''
-    # if multilayer, use outermost radius and size parameter corresponding to
-    # outermost radius
-    radius = np.array(radius.magnitude).max() * radius.units
-    x = x.max(axis=-1)
-    k = x/radius
-
-    # add newaxis corresponding to order (l)
-    x = x[..., np.newaxis]
+    """
+    # if multilayer, use size parameter of the outermost layer, keeping the
+    # last axis to broadcast against the order (l)
+    x = x[..., -1:]
 
     lmax = al.shape[-1]
     l = np.arange(lmax) + 1
-    prefactor = (2. * l + 1.)[np.newaxis, ...]
 
-    # if the imaginary part of k is close to 0 (because the medium index is
-    # close to 0), then use the limit value of factor for the calculations
-    # (see eq 10 of Sudiarta and Chylek for I_denom; the cross-section is
-    # calculated from W/I_denom)
-    factor_limit = 1/2
-    exponent = np.exp(2*radius*k.imag)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        factor = np.where(k.imag <= Quantity(1e-8, '1/nm'), factor_limit,
-                          (exponent/(2*radius*k.imag) +
-                           (1-exponent)/(2*radius*k.imag)**2))
-    I_denom = k.real * factor
+    # The cross sections are pi/|k|^2 Re[sum(...) conj(k)]/I_denom, where
+    # I_denom = Re(k) F(2 Im(x)) (eqs. 5, 8, and 10 of Sudiarta and Chylek).
+    # Multiplying by |k|^2 makes the radius cancel from conj(k)/Re(k).
+    prefactor = ((2*l + 1) * np.pi * np.conj(x)
+                 / (x.real * _incident_power_factor(2*x.imag)))
 
+    # derivatives from the recurrence psi'_l = psi_{l-1} - l psi_l/x
+    # (B&H eq. 4.88), and the same for xi
     psi, xi = mie_specfuncs.riccati_psi_xi(x, lmax)
-
-    xishift = _shift_and_pad(xi)
+    xideriv = xi[..., :-1] - l*xi[..., 1:]/x
+    psideriv = psi[..., :-1] - l*psi[..., 1:]/x
     xi = xi[..., 1:]
-    xishift = xishift[..., 1:]
-    xideriv = xishift - l*xi/x
-
-    psishift = _shift_and_pad(psi)
     psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
-    psideriv = psishift - l*psi/x
 
     # calculate the scattering cross section from eq 5 of Sudiarta and Chylek
     term1 = (-1j * np.abs(al)**2 *xideriv * np.conj(xi) +
               1j* np.abs(bl)**2 * xi * np.conj(xideriv))
-    numer1 = (np.sum(prefactor * term1, axis=-1)
-              * np.conj(k)).real
-    cscat = np.pi / np.abs(k)**2 * numer1 / I_denom
-
-    # calculate the absorption cross section from eq 7 of Sudiarta and Chylek
-    term2 = (1j*np.conj(psi)*psideriv - 1j*psi*np.conj(psideriv) +
-             1j*bl*np.conj(psideriv)*xi + 1j*np.conj(bl)*psi*np.conj(xideriv) +
-             1j*np.abs(al)**2*xideriv*np.conj(xi) -
-             1j*np.abs(bl)**2*xi*np.conj(xideriv) -
-             1j*al*np.conj(psi)*xideriv - 1j*np.conj(al)*psideriv*np.conj(xi))
-    numer2 = (np.sum(prefactor * term2, axis=-1)
-              * np.conj(k)).real
-    cabs = np.pi / np.abs(k)**2 * numer2 / I_denom
+    cscat = np.sum(prefactor * term1, axis=-1).real
 
     # calculate the extinction cross section from eq 8 of Sudiarta and Chylek
     term3 = (1j*np.conj(psi)*psideriv - 1j*psi*np.conj(psideriv) +
              1j*bl*np.conj(psideriv)*xi + 1j*np.conj(bl)*psi*np.conj(xideriv) -
              1j*al*np.conj(psi)*xideriv - 1j*np.conj(al)*psideriv*np.conj(xi))
-    numer3 = (np.sum(prefactor * term3, axis=-1)
-              * np.conj(k)).real
-    cext = np.pi / np.abs(k)**2 * numer3 / I_denom
+    cext = np.sum(prefactor * term3, axis=-1).real
 
-    return(cscat, cabs, cext)
+    # the absorption cross section (eq 7 of Sudiarta and Chylek) is the
+    # difference between eqs 8 and 5
+    cabs = cext - cscat
 
-
-def _scat_fields_complex_medium(m, x, thetas, kd, near_field=False):
-    '''
-    Calculates the scattered fields as a function of scattering angle theta
-    using the full Mie solutions. These solutions are valid both in the near
-    and far field. When the medium has a zero imaginary component of the
-    refractive index (is non-absorbing), the full solutions at the far field
-    match the standard far-field Mie solutions given by calc_cross_sections.
-    This is not the case when there is absorption because the standard
-    far-field solutions assume an arbitrary distance far away, so they don't
-    depend on the distance from the scatterer. And when the medium absorbs, the
-    cross sections should really depend on the distance away at which we
-    integrate the differential cross sections. The phase function, (diff cross
-    section / total cross section) is the same when calculated with the full
-    Mie solutions in the far field as when calculated with the far-field Mie
-    solutions because this ratio does not depend on how far we integrate from
-    the scatterer.
-
-    The differential scattered intensity is computed by substituting the
-    scattered electric and magnetic fields into the radial component of the
-    Poynting vector:
-
-    I_par = Es_theta * conj(Hs_phi)
-    I_perp = Es_phi * conj(Hs_theta)
-
-    where conj() indicates the complex conjugate. The radial component of the
-    Poynting vector is then 1/2 * Re(I_par - I_perp).
-
-    Parameters
-    ----------
-    m: complex relative refractive index
-    x: size parameter using the medium's refractive index
-    thetas: array of scattering angles
-    kd: k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
-        distance away from the center of the particle. The standard far-field
-        solution is obtained when distance >> radius in a non absorbing medium.
-    near_field: boolean
-        Set to True to include the near-fields. Sometimes the full solutions
-        that include the near fields aren't wanted, for ex when the total cross
-        section calculation includes the structure factor, and the combination
-        of the angle-dependent differential cross section multiplied by the
-        structure factor gives very high cross sections at the surface of the
-        particle. When we want to neglect the effect of the near fields and
-        still integrate at the surface of the particle, we use the asymptotic
-        form of the spherical Hankel function in the far field (p. 94 of Bohren
-        and Huffman).
-
-    Returns
-    -------
-    Es_theta, Es_phi, Hs_phi, Hs_theta: arrays
-        scattered field components for an array of theta
-
-    References
-    ----------
-    C. F. Bohren and D. R. Huffman. Absorption and scattering of light by
-    small particles. Wiley-VCH (2004), chapter 4.4.1.
-    Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
-    in an absorbing medium". Applied Optics, 40, 9 (2001).
-    '''
-    # calculate mie coefficients
-    nstop = _nstop(x.max())
-    n = np.arange(nstop)+1.
-
-    an, bn = _scatcoeffs(m, x, nstop)
-
-    # calculate prefactor (omitting the incident electric field because it
-    # cancels out when calculating the scattered intensity)
-    En = 1j**n * (2*n+1) / (n*(n+1))
-
-    # calculate pis and taus at the scattering angles theta
-    pis, taus = _pis_and_taus(nstop, thetas)
-
-    # calculate the scattered electric and magnetic fields (omitting the
-    # sin(phi) and cos(phi) factors because they will be accounted for when
-    # integrating to get the scattering cross section)
-
-    # required for calculations with polarized light
-    # reshape to (num_values, num_angles, order)
-    th_shape = (kd.shape[0],) + thetas.shape + (len(n),)
-
-    En = np.broadcast_to(En, th_shape)
-    an = np.broadcast_to(an, th_shape)
-    bn = np.broadcast_to(bn, th_shape)
-
-    # if full Mie solutions are wanted (including the near field effects given
-    # by the spherical Hankel terms). The near fields don't change the total
-    # cross section much, but the angle-dependence of the differential cross
-    # section will be very different from the ones obtained with the far-field
-    # approximations. If kd is large (if we're in the far field) in a non
-    # absorbing medium, then the full solutions reduce down to the standard
-    # far-field solutions given by calc_cross_sections().
-    if near_field:
-        # calculate spherical Bessel function and derivative
-        nstop_array = np.arange(0,nstop+1)
-        jn = spherical_jn(nstop_array, kd)
-        yn = spherical_yn(nstop_array, kd)
-        zn = jn + 1j*yn
-        zn = zn[..., 1:]
-
-        _, xi = mie_specfuncs.riccati_psi_xi(kd, nstop)
-        xishift = _shift_and_pad(xi)
-        xi = xi[..., 1:]
-        xishift = xishift[..., 1:]
-        bessel_deriv = xishift - n*xi/kd
-        zn = np.broadcast_to(zn, th_shape)
-        bessel_deriv = np.broadcast_to(bessel_deriv, th_shape)
-
-        Es_theta = np.sum(En
-                          * (1j * an * taus * bessel_deriv/kd - bn * pis * zn),
-                          axis=-1)
-        Es_phi = np.sum(En
-                        * (-1j * an * pis * bessel_deriv/kd + bn * taus * zn),
-                        axis=-1)
-        Hs_phi = np.sum(En
-                        * (1j * bn * pis * bessel_deriv/kd - an * taus * zn),
-                        axis=-1)
-        Hs_theta = np.sum(En
-                          * (1j * bn * taus * bessel_deriv/kd - an * pis * zn),
-                          axis=-1)
-
-    # if the near field effects aren't desired, use the asymptotic form of the
-    # spherical Hankel function in the far field (p. 94 of Bohren and Huffman)
-    else:
-        Es_theta = np.sum((2*n+1) / (n*(n+1)) * (an * taus + bn * pis),
-                          axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Es_phi = -np.sum((2*n+1) / (n*(n+1)) * (an * pis + bn * taus),
-                         axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Hs_phi = np.sum((2*n+1) / (n*(n+1))*(bn * pis + an * taus),
-                        axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        Hs_theta = np.sum((2*n+1) / (n*(n+1))* (bn *  taus + an * pis),
-                          axis=-1)* np.exp(1j*kd)/(-1j*kd)
-        # note that these solutions are not currently used anywhere in mie.py.
-        # When the fields are multiplied to calculate the intensity, the
-        # exponential terms reduce down to a term that depends on kd (see
-        # calc_ang_scat()). So these equations lead to
-        # intensities that are the same as those calculated with the scattering
-        # matrix in calc_ang_scat().
-        # We leave the expressions here in case users ever have a need to know
-        # the actual fields, rather than the intensities.
-
-    return Es_theta, Es_phi, Hs_theta, Hs_phi
+    return cscat, cext, cabs
 
 
 def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
@@ -1522,113 +1399,14 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     # shape of integrand is (..., num_thetas)
     sigma = np.trapezoid(integrand, x=thetas, axis=-1)
 
-    # multiply by factor that accounts for attenuation in the incident light
-    # (see Sudiarta and Chylek (2001), eq 10).
-    # if the imaginary part of k is close to 0 (because the medium index is
-    # close to 0), then use the limit value of factor for the calculations
+    # divide by 2F(u), where u = 2 Im(kd), to account for the attenuation of
+    # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
+    # 10, and _incident_power_factor())
     if kd is not None:
         kd = np.atleast_1d(kd)
-        exponent = np.exp(2*kd.imag)
-        factor_limit = 1
-        # ignore division by zero in case k.imag=0; we'll replace the nans
-        # with the limit value of factor anyway
-        with np.errstate(divide='ignore', invalid='ignore'):
-            factor = np.where(kd.imag <= 1e-6, factor_limit,
-                              1 / (2 * (exponent / (2*kd.imag)
-                                        + (1 - exponent) / (2*kd.imag)**2)))
-
-        sigma = sigma * factor
+        sigma = sigma / (2*_incident_power_factor(2*kd.imag))
 
     return sigma
-
-
-def diff_abs_intensity_complex_medium(m, x, thetas, ktd):
-    '''
-    Calculates the differential absorbed intensity as a function of scattering
-    angle theta when the medium has a non-zero imaginary component of the
-    refractive index. This differential absorbed intensity is computed by
-    substituting the internal electric and magnetic fields (from Fu and Sun)
-    into the radial component of the Poynting vector:
-
-    I_par = -Et_theta * conj(Ht_phi)
-    I_perp = Et_phi * conj(Ht_theta)
-
-    where conj() indicates the complex conjugate. The radial component of the
-    Poynting vector is then 1/2 * Re(I_par + I_perp).
-
-    Parameters
-    ----------
-    m : array-like
-        complex relative refractive index
-    x : array-like
-        size parameter using the medium's refractive index
-    thetas: array-like
-        array of scattering angles.  Must be specified in radians.
-    ktd: array-like
-        kt * distance, where kt = 2*np.pi*n_particle/wavelen, and distance is
-        the distance away from the center of the particle. The far-field
-        solution is obtained when distance >> radius.
-
-    Returns
-    -------
-    I_par, I_perp : array-like
-        differential absorption intensities for an array of theta
-
-    Reference
-    ---------
-    Q. Fu and W. Sun, "Mie theory for light scattering by a spherical particle
-    in an absorbing medium". Applied Optics, 40, 9 (2001).
-
-    '''
-    # calculate mie coefficients
-    nstop = _nstop(x.max())
-    n = np.arange(nstop)+1.
-    cn, dn = _internal_coeffs(m, x, nstop)
-
-    # calculate prefactor (omitting the incident electric field because it
-    # cancels out when calculating the scattered intensity)
-    En = 1j**n * (2*n+1) / (n*(n+1))
-
-    # calculate spherical Bessel function and derivative
-    nstop_array = np.arange(0,nstop+1)
-    zn = spherical_jn(nstop_array, ktd)
-    zn = zn[..., 1:]
-
-    psi, _ = mie_specfuncs.riccati_psi_xi(ktd, nstop)
-    psishift = _shift_and_pad(psi)
-    psi = psi[..., 1:]
-    psishift = psishift[..., 1:]
-    bessel_deriv = psishift - n*psi/ktd
-
-    # calculate pis and taus at the scattering angles theta
-    pis, taus = _pis_and_taus(nstop, thetas)
-
-    # calculate the scattered electric and magnetic fields (omitting the
-    # sin(phi) and cos(phi) factors because they will be accounted for when
-    # integrating to get the scattering cross section)
-    # TODO: change the code below to broadcast correctly for multidimensional
-    # m, x
-    En = np.broadcast_to(En, [len(thetas), len(En)])
-    cn = np.broadcast_to(cn, [len(thetas), len(cn)])
-    dn = np.broadcast_to(dn, [len(thetas), len(dn)])
-    zn = np.broadcast_to(zn, [len(thetas), len(zn)])
-    bessel_deriv = np.broadcast_to(bessel_deriv,
-                                   [len(thetas),len(bessel_deriv)])
-
-    Et_theta = np.sum(En* (cn * pis * zn - 1j * dn * taus * bessel_deriv/ktd),
-                      axis=1)  # * cos(phi)
-    Et_phi = np.sum(En* (-cn * taus * zn + 1j * dn * pis * bessel_deriv/ktd),
-                    axis=1) # * sin(phi)
-    Ht_theta = np.sum(En* (dn * pis * zn - 1j * cn * taus * bessel_deriv/ktd),
-                      axis=1) # * sin(phi)
-    Ht_phi = np.sum(En* (dn * taus * zn - 1j * cn * pis * bessel_deriv/ktd),
-                    axis=1) # * cos(phi)
-
-    # calculate the scattered intensities
-    I_par = -m* Et_theta * np.conj(Ht_phi)
-    I_perp = m* Et_phi * np.conj(Ht_theta)
-
-    return I_par.real, I_perp.real
 
 
 def amplitude_scattering_matrix(m, x, thetas):

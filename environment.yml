@@ -27,6 +27,7 @@ dependencies:
 
   # for running tests
   - pytest
+  - mpmath
 
   # for benchmarking
   - asv
