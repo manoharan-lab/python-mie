@@ -675,8 +675,6 @@ class TestVectorizedUserFunctions():
         * vectorization not yet tested
     calc_dwell_time() :
         * vectorization not yet tested
-    calc_reflectance() :
-        tested by test_vectorized_calc_reflectance()
 
     """
     mxargs = {"start_wavelen": 400,
@@ -855,35 +853,6 @@ class TestVectorizedUserFunctions():
         # few percent. But the absolute difference should be very small
         # (smaller than the default atol for this test).
         assert_allclose(form_factor_RG, form_factor_mie, rtol=1e-1)
-
-
-    @pytest.mark.parametrize("n_medium",
-                             [1.33, pytest.param(1.33+0.1j)])
-    @pytest.mark.parametrize("num_wavelen, num_layer",
-                             [(10, 1), (1, 5), (10, 5)])
-    def test_vectorized_calc_reflectance(self, n_medium, num_wavelen,
-                                         num_layer):
-        """Tests that vectorized calc_reflectance() returns same result as
-        loop.
-
-        """
-        m, x, wavelen, radius, n_particle, n_matrix = \
-            mx(num_wavelen=num_wavelen, num_layer=num_layer, **self.mxargs,
-               return_all=True)
-        n_medium = n_medium
-        refl = mie.calc_reflectance(radius, n_medium, n_particle, wavelen)
-
-        refl_loop = np.zeros(num_wavelen, dtype=complex)
-        wavelen = np.atleast_1d(wavelen)
-        n_particle = np.atleast_1d(n_particle)
-        for i in range(num_wavelen):
-            reflectance = mie.calc_reflectance(radius, n_medium, n_particle[i],
-                                               wavelen[i]).magnitude
-            # squeeze to remove singleton wavelength dimension
-            refl_loop[i] = reflectance.squeeze()
-
-        assert_allclose(refl.magnitude, refl_loop, rtol=1e-14)
-        assert refl.units == 1/wavelen.units**2
 
     def test_multidimensional_vectorization(self):
         """Tests that specifying a multidimensional array of angles works.

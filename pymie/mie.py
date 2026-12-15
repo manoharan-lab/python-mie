@@ -138,7 +138,7 @@ import numpy as np
 from scipy.special import factorial, spherical_jn, spherical_yn
 
 from . import Quantity, index_ratio, mie_specfuncs
-from . import size_parameter, ureg
+from . import size_parameter
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
 
 # Polarization states of the incident light, for calc_ang_scat() and
@@ -665,42 +665,6 @@ def calc_dwell_time(radius, n_medium, n_particle, wavelen,
     dwell_time = W/(cscat*c)
 
     return dwell_time
-
-
-# TODO: document and test the correctness of this function, or delete (it is
-# not currently used anywhere)
-@ureg.check('[length]', None, None, '[length]', None, None)
-def calc_reflectance(radius, n_medium, n_particle, wavelen,
-                     min_angle=np.pi/2, num_angles=50):
-
-    m = index_ratio(n_particle, n_medium)
-    x = size_parameter(wavelen, n_medium, radius)
-    wavelen_media = wavelen/n_medium
-    # geometric cross section is defined by outermost radius
-    if np.isscalar(radius):
-        rmax = radius
-    else:
-        rmax = radius.max()
-    geometric_cross_sec = np.pi*rmax**2
-
-    thetas = np.linspace(min_angle, np.pi, num_angles)
-    # calculate reflectance cross section
-    if np.any(np.imag(x) > 0):
-        distance = rmax
-        k = np.atleast_1d(2*np.pi/wavelen_media)
-        kd = (k*distance).to("").magnitude
-        diff_cscat = calc_ang_scat(m, x, thetas, kd)
-        refl_cscat = integrate_intensity(diff_cscat, thetas, kd,
-                                         polarization=UNPOLARIZED)
-        refl_cscat = refl_cscat/k**2
-    else:
-        refl_cscat = calc_integrated_cross_section(m, x, thetas)
-        refl_cscat = wavelen_media**2/4/np.pi/np.pi * refl_cscat
-
-    reflectance = ((refl_cscat/geometric_cross_sec).to('')
-                   / wavelen_media**2)
-
-    return reflectance
 
 
 # Mie functions used internally
