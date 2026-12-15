@@ -580,10 +580,12 @@ def near_field_intensity(m, x, thetas, kd):
     return np.stack([I_par, I_perp], axis=-1) / 2
 
 
+# The value for the weakly absorbing case changed by -3e-7 when the incident
+# power factor at small Im(kd) was evaluated instead of set to its limit.
 @pytest.mark.parametrize("n_matrix, distance, cscat_old", [
     (1.0, Quantity(10000.0, 'nm'), Quantity(0.15417313385938064, "um^2")),
     (1.0 + 1e-7j, Quantity(150.0, 'nm'),
-     Quantity(0.15417310571064319, "um^2"))])
+     Quantity(0.1541730572757398, "um^2"))])
 def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
                                                  cscat_old):
     """Tests that integrating the intensity from calc_ang_scat() with kd gives
@@ -620,10 +622,6 @@ def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
     assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
-@pytest.mark.xfail(reason=("integrate_intensity() calculates the incident "
-                           "power factor from a closed form that loses "
-                           "precision at small Im(kd), and replaces it by its "
-                           "limit for Im(kd) <= 1e-6"), strict=True)
 def test_integrate_intensity_weakly_absorbing_medium():
     """Tests that in a weakly absorbing medium, integrate_intensity() divides
     the integrated intensity by 2F(u), where u = 2 Im(kd) and F(u) accounts for

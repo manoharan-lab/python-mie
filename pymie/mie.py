@@ -1518,22 +1518,12 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     # shape of integrand is (..., num_thetas)
     sigma = np.trapezoid(integrand, x=thetas, axis=-1)
 
-    # multiply by factor that accounts for attenuation in the incident light
-    # (see Sudiarta and Chylek (2001), eq 10).
-    # if the imaginary part of k is close to 0 (because the medium index is
-    # close to 0), then use the limit value of factor for the calculations
+    # divide by 2F(u), where u = 2 Im(kd), to account for the attenuation of
+    # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
+    # 10, and _incident_power_factor())
     if kd is not None:
         kd = np.atleast_1d(kd)
-        exponent = np.exp(2*kd.imag)
-        factor_limit = 1
-        # ignore division by zero in case k.imag=0; we'll replace the nans
-        # with the limit value of factor anyway
-        with np.errstate(divide='ignore', invalid='ignore'):
-            factor = np.where(kd.imag <= 1e-6, factor_limit,
-                              1 / (2 * (exponent / (2*kd.imag)
-                                        + (1 - exponent) / (2*kd.imag)**2)))
-
-        sigma = sigma * factor
+        sigma = sigma / (2*_incident_power_factor(2*kd.imag))
 
     return sigma
 
