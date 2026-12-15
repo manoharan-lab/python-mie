@@ -570,10 +570,16 @@ def near_field_intensity(m, x, thetas, kd):
     # calculate scattered fields in scattering plane coordinate system
     Es_theta, Es_phi, Hs_theta, Hs_phi = \
         mie._scat_fields_complex_medium(m, x, thetas, kd, near_field=True)
+    # _scat_fields_complex_medium() omits the factor k/(omega mu) in the
+    # magnetic field (B&H eq. 4.45), so the radial Poynting vector carries a
+    # factor conj(k)/(omega mu).  Dividing by the incident intensity at the
+    # center, which carries Re(k)/(omega mu), leaves conj(k)/Re(k), which is
+    # conj(kd)/Re(kd) because d is real.
+    factor = np.conj(kd)/kd.real
     # calculate intensity and multiply by |kd|^2 so that resulting
     # values can be dimensionalized by multiplying by 1/|k|^2
-    I_par = (Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
-    I_perp = (-Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
+    I_par = (factor * Es_theta * np.conj(Hs_phi)).real * np.abs(kd)**2
+    I_perp = (-factor * Es_phi * np.conj(Hs_theta)).real * np.abs(kd)**2
 
     # for unpolarized light, half the incident intensity is in each
     # polarization channel
@@ -648,22 +654,17 @@ def test_integrate_intensity_weakly_absorbing_medium():
     assert_allclose(sigma/sigma_nonabsorbing, 1/(2*F), rtol=1e-14)
 
 
-@pytest.mark.xfail(reason=("the integrated near-field flux differs from the "
-                           "Sudiarta cross section by an amount proportional "
-                           "to Im(n_matrix)"), strict=True)
-def test_near_field_flux_absorbing_medium():
+@pytest.mark.parametrize("n_matrix", [1.0 + 0.001j, 1.33 + 0.2j])
+def test_near_field_flux_absorbing_medium(n_matrix):
     """Tests that integrating the radial component of the Poynting vector of
     the scattered field, including the near fields, over the particle surface
     gives the Sudiarta scattering cross section in an absorbing medium. (The
     Fu cross section agrees with Sudiarta's; see
     test_cross_sections_fu_sudiarta_absorbing_particle().)
 
-    The relative difference is about -6.3e-2 times Im(n_matrix) and does not
-    decrease with more angles.
     """
     wavelen = Quantity('400.0 nm')
     n_particle = 1.5 + 0.01j
-    n_matrix = 1.0 + 0.001j
     radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 10000)
 
