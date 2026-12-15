@@ -620,6 +620,36 @@ def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
     assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
+@pytest.mark.xfail(reason=("integrate_intensity() calculates the incident "
+                           "power factor from a closed form that loses "
+                           "precision at small Im(kd), and replaces it by its "
+                           "limit for Im(kd) <= 1e-6"), strict=True)
+def test_integrate_intensity_weakly_absorbing_medium():
+    """Tests that in a weakly absorbing medium, integrate_intensity() divides
+    the integrated intensity by 2F(u), where u = 2 Im(kd) and F(u) accounts for
+    the attenuation of the incident beam across the sphere (see
+    _incident_power_factor()).
+    """
+    m = np.array([[1.5/1.33]])
+    x = np.array([[3.0]])
+    theta = np.linspace(0, np.pi, 100)
+    dscat = mie.calc_ang_scat(m, x, theta)
+    sigma_nonabsorbing = mie.integrate_intensity(dscat, theta,
+                                                 polarization=mie.UNPOLARIZED)
+
+    # values of Im(kd) on both sides of 1e-6
+    u = np.array([1e-8, 1e-6, 2e-6, 1e-5, 1e-4])
+    kd = 10 + 0.5j*u
+    sigma = mie.integrate_intensity(dscat, theta, kd,
+                                    polarization=mie.UNPOLARIZED)
+
+    # F(u) = 1/2 + u/3 + u^2/8 + u^3/30 + O(u^4).  At u <= 1e-4, the neglected
+    # terms are less than 1e-18 relative to F, so the tolerance is set by
+    # rounding.
+    F = 1/2 + u/3 + u**2/8 + u**3/30
+    assert_allclose(sigma/sigma_nonabsorbing, 1/(2*F), rtol=1e-14)
+
+
 @pytest.mark.xfail(reason=("the integrated near-field flux differs from the "
                            "Sudiarta cross section by an amount proportional "
                            "to Im(n_matrix)"), strict=True)
