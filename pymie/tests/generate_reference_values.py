@@ -20,7 +20,7 @@ implementation in mie_reference.py.  These values are written to
 reference_values.json in this directory.  They are used in
 test_against_reference.py to test the accuracy of pymie.
 
-To regenerate the reference values (which will take a few minutes), run
+To regenerate the reference values (which will take about half an hour), run
 
     python -m pymie.tests.generate_reference_values
 
@@ -60,7 +60,30 @@ MX_VALUES = [([1.5], [0.1]),
              ([0.8], [100.0]),
              ([1.5 + 0.01j], [100.0]),
              ([1.5 + 1j], [100.0]),
-             ([1.5 + 1e-3j], [1000.0])]
+             ([1.5 + 1e-3j], [1000.0]),
+             # small, strongly absorbing particle in water (n = 1.9+0.6j) and
+             # a gold-like particle (n = 0.62+2.08j)
+             ([1.43 + 0.45j], [1.0]),
+             ([1.43 + 0.45j], [5.0]),
+             ([0.47 + 1.56j], [1.0]),
+             ([0.47 + 1.56j], [5.0]),
+             # particles in an absorbing medium with n_medium ~ 1.33+0.05j. A
+             # nonabsorbing particle (n = 1.5) has Im(m) < 0, and the fourth
+             # case is the absorbing particle above.
+             ([1.2], [1.0 + 0.04j]),
+             ([1.126 - 0.042j], [10.0 + 0.4j]),
+             ([1.126 - 0.042j], [100.0 + 4j]),
+             ([1.44 + 0.397j], [10.0 + 0.4j]),
+             # particle in a strongly absorbing medium (see MAX_IMAG_X)
+             ([1.126 - 0.042j], [1000.0 + 25j])]
+
+# For large Im(x), Q_ext, Q_back, g, and S are sums of terms much larger in
+# magnitude than the result, so double precision can't give them to a fixed
+# relative tolerance, even when the coefficients are accurate. For example,
+# Claude finds that pymie's Q_ext has a relative error of ~1e-15 at x = 100+4j
+# but ~1e-8 at x = 50+10j. For particles with Im x above MAX_IMAG_X, we store
+# None for these quantities, and the tests skip them.
+MAX_IMAG_X = 5
 
 # scattering angles (in radians) at which to calculate the amplitude scattering
 # matrix for each particle.  We use .tolist() to convert to Python floats
@@ -78,7 +101,9 @@ THETAS = np.linspace(0, np.pi, 7).tolist()
 Z_VALUES = [(0.1, None), (1.0, None), (10.0, None), (100.0, None),
             (1000.0, None),
             (np.pi, None), (10*np.pi, None),
-            (0.01, 30), (0.1, 30), (1.0, 30)]
+            (0.01, 30), (0.1, 30), (1.0, 30),
+            # complex z values below are for an absorbing medium
+            (10.0 + 0.4j, None), (100.0 + 4j, None), (1000.0 + 25j, None)]
 
 # scattering angles (in radians) and maximum order at which to calculate the
 # angular functions pi_n and tau_n
@@ -188,20 +213,25 @@ def particle_values(m, x, output=True):
     # store the inputs with repr() so that they convert back to the same
     # numbers when loaded again, and store nstop so that tests can load it;
     # then the tests stay valid even if pymie's stopping criterion changes
-    return {"m": [repr(m_layer) for m_layer in m],
-            "x": [repr(x_layer) for x_layer in x],
-            "nstop": nstop,
-            "a": [to_string(an) for an in a],
-            "b": [to_string(bn) for bn in b],
-            "c": [to_string(cn) for cn in c],
-            "d": [to_string(dn) for dn in d],
-            "qsca": mpmath.nstr(qsca, STORED_DIGITS),
-            "qext": mpmath.nstr(qext, STORED_DIGITS),
-            "qback": mpmath.nstr(qback, STORED_DIGITS),
-            "g": mpmath.nstr(g, STORED_DIGITS),
-            "thetas": [repr(theta) for theta in THETAS],
-            "S1": [to_string(S1) for S1, _ in S],
-            "S2": [to_string(S2) for _, S2 in S]}
+    values = {"m": [repr(m_layer) for m_layer in m],
+              "x": [repr(x_layer) for x_layer in x],
+              "nstop": nstop,
+              "a": [to_string(an) for an in a],
+              "b": [to_string(bn) for bn in b],
+              "c": [to_string(cn) for cn in c],
+              "d": [to_string(dn) for dn in d],
+              "qsca": mpmath.nstr(qsca, STORED_DIGITS),
+              "qext": mpmath.nstr(qext, STORED_DIGITS),
+              "qback": mpmath.nstr(qback, STORED_DIGITS),
+              "g": mpmath.nstr(g, STORED_DIGITS),
+              "thetas": [repr(theta) for theta in THETAS],
+              "S1": [to_string(S1) for S1, _ in S],
+              "S2": [to_string(S2) for _, S2 in S]}
+    # don't store values for large Im(x), where pymie can't calculate them
+    # to a fixed relative tolerance in double precision (see MAX_IMAG_X)
+    if abs(complex(x[-1]).imag) > MAX_IMAG_X:
+        values.update(qext=None, qback=None, g=None, S1=None, S2=None)
+    return values
 
 
 def generate_and_save():
