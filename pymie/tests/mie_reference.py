@@ -221,19 +221,30 @@ def efficiencies(a, b, x):
     the backscattering efficiency.  Also calculates the asymmetry parameter g
     from formula on B&H page 120.
 
+    For a particle in an absorbing medium, x is complex. Following pymie, we
+    normalize the efficiencies by pi |x|^2 (that is, by the geometrical cross
+    section times |k|^2), and we calculate the extinction from the optical
+    theorem in the form given by Bohren and Gilra [J. Colloid Interface Sci.
+    72, 215 (1979)], which includes the factor conj(x)/x:
+
+        Q_ext = 2/|x|^2 Re[conj(x)/x sum_n (2n+1)(a_n + b_n)]
+
+    (see eq. 11 of Bohren and Gilra, and note that conj(x)/(|x|^2 x) = 1/x^2).
+    For real x, the equations reduce to the B&H equations.
+
     """
     qsca = 0
     qext = 0
     sum_back = 0
     for n, (an, bn) in enumerate(zip(a, b), start=1):
         qsca += (2*n + 1) * (abs(an)**2 + abs(bn)**2)
-        qext += (2*n + 1) * (an + bn).real
+        qext += (2*n + 1) * (an + bn)
         sum_back += (2*n + 1) * (-1)**n * (an - bn)
-    qsca = 2/x**2 * qsca
-    qext = 2/x**2 * qext
-    qback = 1/x**2 * abs(sum_back)**2/(4*mpmath.pi)
+    qsca = 2/abs(x)**2 * qsca
+    qext = 2/abs(x)**2 * (mpmath.conj(x)/x * qext).real
+    qback = 1/abs(x)**2 * abs(sum_back)**2/(4*mpmath.pi)
     asym = asymmetry_parameter_unnormalized(a, b)
-    g = 4 * asym/(x**2 * qsca)
+    g = 4 * asym/(abs(x)**2 * qsca)
     return qsca, qext, qback, g
 
 
