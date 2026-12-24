@@ -132,6 +132,10 @@ def test_efficiencies_match_reference(particle):
     qsca_pymie, qext_pymie, qback_pymie = mie.calc_efficiencies(m, x)
     g_pymie = mie.calc_g(m, x)
     assert_allclose(qsca_pymie, float(particle["qsca"]), rtol=1e-12)
+    # the reference values are None at large Im x, where these quantities are
+    # ill-conditioned (see generate_reference_values.py)
+    if particle["qext"] is None:
+        pytest.skip("Q_ext, Q_back, and g not tested at large Im x")
     assert_allclose(qext_pymie, float(particle["qext"]), rtol=1e-12)
     assert_allclose(qback_pymie, float(particle["qback"]), rtol=1e-12)
     # looser tolerance for g because pymie calculates b_1 with a larger
@@ -171,6 +175,11 @@ def test_amplitude_scattering_matrix_matches_reference(particle):
     match the stored values from the mpmath reference implementation.
 
     """
+    # the reference values are None at large Im x, where S is ill-conditioned
+    # (see generate_reference_values.py)
+    if particle["S1"] is None:
+        pytest.skip("S not tested at large Im x")
+
     m = to_array(particle["m"])
     x = to_array(particle["x"])
     thetas = to_array(particle["thetas"])
