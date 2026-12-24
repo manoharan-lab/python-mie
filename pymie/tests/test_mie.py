@@ -425,6 +425,39 @@ def test_cross_sections_fu_sudiarta_nonabsorbing_medium(method, n_particle,
                     atol=1e-13*cext.item())
 
 
+@pytest.mark.parametrize("method", ["fu", "sudiarta"])
+@pytest.mark.parametrize("n_particle", [1.5, 1.0])
+@pytest.mark.parametrize("n_medium", [1.33 + 1e-4j, 1.33 + 0.01j, 1.33 + 0.5j])
+@pytest.mark.parametrize("radius", [5.0, 200.0, 10000.0])
+def test_cross_sections_fu_sudiarta_nonabsorbing_particle(method, n_particle,
+                                                          n_medium, radius):
+    """Tests that the Fu and Sudiarta absorption cross sections of a
+    nonabsorbing particle (or a void) in an absorbing medium are zero. These
+    methods calculate the absorption from the net flux through the surface of
+    the particle, which is zero when the particle does not absorb.
+
+    """
+    wavelen = Quantity('500.0 nm')
+    m = index_ratio(n_particle, n_medium)
+    x = size_parameter(wavelen, n_medium, Quantity(radius, 'nm'))
+
+    nstop = mie._nstop(np.abs(x))
+    coeffs = mie._scatcoeffs(m, x, nstop)
+    if method == "fu":
+        internal_coeffs = mie._internal_coeffs(m, x, nstop)
+        cabs = mie._cross_sections_complex_medium_fu(
+            *coeffs, *internal_coeffs, m, x)[2]
+    else:
+        cabs = mie._cross_sections_complex_medium_sudiarta(*coeffs, x)[2]
+
+    # Because the absorption is a difference of fluxes that cancel, it is zero
+    # to within rounding error. We therefore need an absolute tolerance, scaled
+    # to the size of the particle. We test the absorption efficiency (cabs
+    # divided by the dimensionless geometrical cross section pi |x|^2). Claude
+    # finds |Q_abs| up to 1e-13 for these cases.
+    assert_allclose(cabs/(np.pi*np.abs(x)**2), 0, atol=1e-12)
+
+
 @pytest.mark.parametrize("n_medium", [1.33, 1.33 + 1e-5j,
                                       1.33 + 0.1j, 1.33 + 1j])
 @pytest.mark.parametrize("material, n_particle, wavelen, radius",
