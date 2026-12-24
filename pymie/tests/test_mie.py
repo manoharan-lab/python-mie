@@ -708,6 +708,41 @@ def test_near_field_flux_absorbing_medium(n_matrix):
     assert_allclose(cscat, cscat_sudiarta, rtol=1e-6)
 
 
+@pytest.mark.parametrize("n_particle", [1.5, 1.9 + 0.6j, 1.0])
+def test_extinction_quasistatic_absorbing_medium(n_particle):
+    """Tests that the extinction cross section of a small sphere in an
+    absorbing medium reduces to the dipole (first-order) term of the series in
+    eq. 11 of Bohren and Gilra, J. Colloid Interface Sci. 72, 215 (1979). The
+    extinction cross section per unit particle volume in the dipole limit is
+    given by the equation that precedes eq. 12:
+
+        C_ext/V = 3 Im(k beta),   beta = (m^2 - 1)/(m^2 + 2),
+
+    where V is the volume of the sphere and k = 2 pi n_2 / lambda is the
+    complex wavenumber in the medium. In terms of the size parameter x, the
+    dimensionless cross section in the dipole (quasistatic) limit is
+    |k|^2 C_ext = 4 pi |x|^2 Im(x beta).
+
+    As Bohren and Gilra note, the extinction cross-section can be negative. For
+    example, a void (n_particle = 1.0) should have negative extinction.
+
+    Note also that this test is not an independent test of extinction in an
+    absorbing medium, since it assumes that eq. 11 of Bohren and Gilra is
+    correct. For an independent test, see test_extinction_plane_detector().
+
+    """
+    n_matrix = 1.33 + 0.133j
+    m = np.array([n_particle/n_matrix])
+    x = np.array([0.01*n_matrix/n_matrix.real])
+    beta = (m**2 - 1)/(m**2 + 2)
+    cext = mie.calc_cross_sections(m, x)[1]
+    cext_quasistatic = 4*np.pi*np.abs(x)**2*np.imag(x*beta)
+    # The leading correction to the quasistatic limit is of order x^2. Claude
+    # finds a relative deviation of up to 5e-5 for these particles at
+    # Re(x) = 0.01, and it decreases as Re(x)^2.
+    assert_allclose(cext, cext_quasistatic, rtol=1e-4)
+
+
 @pytest.mark.parametrize("n_particle, n_matrix, radius", [
     (1.5 + 0.01j, 1.33 + 0.05j, 150.0),
     (1.0, 1.33 + 0.05j, 150.0),
