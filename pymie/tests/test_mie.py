@@ -21,8 +21,7 @@ Tests for the mie module
 """
 
 from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
-from numpy.testing import (assert_almost_equal, assert_array_almost_equal,
-                           assert_allclose, assert_equal)
+from numpy.testing import assert_almost_equal, assert_allclose, assert_equal
 import pytest
 
 
@@ -117,127 +116,6 @@ def test_optical_theorem(m, x):
     qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
     # both are sums over the same coefficients, so only roundoff errors
     assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
-
-
-def test_multilayer_spheres():
-    # test that form factors and cross sections are the same for a
-    # non-multilayer particle and for an equivalent multilayer particle.
-
-    # form factor and cross section for non-multilayer
-    m = np.array([[1.15]])
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    angles = np.linspace(np.pi/2, np.pi, 20)
-    radius = Quantity('100.0 nm')
-    x = size_parameter(wavelen, n_sample, radius)
-
-    f_parperp = mie.calc_ang_scat(m, x, angles)
-    cscat, cext, cabs, cback, asym = mie.calc_cross_sections(m, x)
-
-    # form factor and cross section for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell thickness of zero
-    ## layer index ratios, innermost first
-    marray = np.array([1.15, 1.15])[np.newaxis, :]
-    multi_radius = Quantity(np.array([100.0, 100.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-
-    f_parperp_multi = mie.calc_ang_scat(marray, xarray, angles)
-    cscat_multi, cext_multi, cabs_multi, cback_multi, asym_multi = \
-        mie.calc_cross_sections(marray, xarray)
-
-    # note that these are the nondimensional cross-sections (C * k^2)
-    assert_array_almost_equal(f_parperp, f_parperp_multi)
-    assert_array_almost_equal(cscat, cscat_multi)
-    assert_array_almost_equal(cext, cext_multi)
-    assert_array_almost_equal(cabs, cabs_multi)
-    assert_array_almost_equal(cback, cback_multi)
-    assert_array_almost_equal(asym, asym_multi)
-
-    # form factor and cross section for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell index matched with the
-    # medium (vacuum)
-    marray2 = np.array([1.15, 1.])[np.newaxis, :]
-    multi_radius2 = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray2 = size_parameter(wavelen, n_sample, multi_radius2)
-
-    f_parperp_multi2 = mie.calc_ang_scat(marray2, xarray2, angles)
-    cscat_multi2, cext_multi2, cabs_multi2, cback_multi2, asym_multi2 = \
-        mie.calc_cross_sections(marray2, xarray2)
-
-    # again, we compare the nondimensional cross sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi2)
-    assert_array_almost_equal(cscat, cscat_multi2)
-    assert_array_almost_equal(cext, cext_multi2)
-    assert_array_almost_equal(cabs, cabs_multi2)
-    assert_array_almost_equal(cback, cback_multi2)
-    assert_array_almost_equal(asym, asym_multi2)
-
-    # form factor and cross section for a 3-layer-particle with a core that
-    # is the same as the non-multilayer and shell thicknesses of zero
-    marray3 = np.array([1.15, 1.15, 1.15])[np.newaxis, :]
-    multi_radius3 = Quantity(np.array([100.0, 100.0, 100.0]),'nm')
-    xarray3 = size_parameter(wavelen, n_sample, multi_radius3)
-
-    f_parperp_multi3 = mie.calc_ang_scat(marray3, xarray3, angles)
-    cscat_multi3, cext_multi3, cabs_multi3, cback_multi3, asym_multi3 = \
-        mie.calc_cross_sections(marray3, xarray3)
-
-    # compare the nondimensional cross-sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi3)
-    assert_array_almost_equal(cscat, cscat_multi3)
-    assert_array_almost_equal(cext, cext_multi3)
-    assert_array_almost_equal(cabs, cabs_multi3)
-    assert_array_almost_equal(cback, cback_multi3)
-    assert_array_almost_equal(asym, asym_multi3)
-
-    # form factor and cross section for a 3-layer-particle with a core that
-    # is the same as the non-multilayer and a shell index matched with the
-    # medium (vacuum)
-    marray4= np.array([1.15, 1., 1.])[np.newaxis, :]
-    multi_radius4 = Quantity(np.array([100, 110, 120]),'nm')
-    xarray4 = size_parameter(wavelen, n_sample, multi_radius4)
-
-    f_parperp_multi4 = mie.calc_ang_scat(marray4, xarray4, angles)
-    cscat_multi4, cext_multi4, cabs_multi4, cback_multi4, asym_multi4 = \
-        mie.calc_cross_sections(marray4, xarray4)
-
-    # compare the nondimensional cross sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi4)
-    assert_array_almost_equal(cscat, cscat_multi4)
-    assert_array_almost_equal(cext, cext_multi4)
-    assert_array_almost_equal(cabs, cabs_multi4)
-    assert_array_almost_equal(cback, cback_multi4)
-    assert_array_almost_equal(asym, asym_multi4)
-
-def test_multilayer_absorbing_spheres():
-    # test that the form factor and cross sections are the same for a real
-    # index ratio m and a complex index ratio with a 0 imaginary component
-    marray_real = np.array([1.15, 1.2])[np.newaxis, :]
-    marray_imag = np.array([1.15 + 0j, 1.2 + 0j])[np.newaxis, :]
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    angles = np.linspace(np.pi/2, np.pi, 20)
-
-    f_parperp_multi_real = mie.calc_ang_scat(marray_real, xarray, angles)
-    f_parperp_multi_imag = mie.calc_ang_scat(marray_imag, xarray, angles)
-
-    cross_sections_multi_real = mie.calc_cross_sections(marray_real, xarray)
-    cross_sections_multi_imag = mie.calc_cross_sections(marray_imag, xarray)
-
-    # compare nondimensional cross sections
-    assert_array_almost_equal(f_parperp_multi_real, f_parperp_multi_imag)
-    assert_array_almost_equal(cross_sections_multi_real[0],
-                              cross_sections_multi_imag[0])
-    assert_array_almost_equal(cross_sections_multi_real[1],
-                              cross_sections_multi_imag[1])
-    assert_array_almost_equal(cross_sections_multi_real[2],
-                              cross_sections_multi_imag[2])
-    assert_array_almost_equal(cross_sections_multi_real[3],
-                              cross_sections_multi_imag[3])
-    assert_array_almost_equal(cross_sections_multi_real[4],
-                              cross_sections_multi_imag[4])
 
 
 @pytest.mark.parametrize("method", ["fu", "sudiarta"])

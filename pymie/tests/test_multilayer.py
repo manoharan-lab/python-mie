@@ -21,55 +21,92 @@ Tests for the multilayer_sphere_lib module
 .. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
 """
 from .. import Quantity, size_parameter, np, mie
-from numpy.testing import assert_array_almost_equal, assert_allclose
+from numpy.testing import assert_allclose, assert_equal
+import pytest
 
 
-def test_scatcoeffs_multi():
-    # test that the scattering coefficients are the same for a non-multilayer
-    # particle and for an equivalent multilayer particle
+class TestMultilayerEquivalence():
+    """Tests that multilayer spheres give the same scattering coefficients,
+    cross sections, and form factor as equivalent spheres.
 
-    # calculate coefficients for the non-multilayer
-    m = np.array([1.15])[:, np.newaxis]
-    n_sample = 1.5
+    """
     wavelen = Quantity('500.0 nm')
-    radius = Quantity('100.0 nm')
-    x = size_parameter(wavelen, n_sample, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
+    n_medium = 1.5
+    angles = np.linspace(np.pi/2, np.pi, 20)
 
-    # calculate coefficients for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell thickness of zero
-    marray = np.array([[1.15, 1.15]])  # layer index ratios, innermost first
-    multi_radius = Quantity(np.array([100.0, 100.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    coeffs_multi = mie._scatcoeffs(marray, xarray)
+    def _size_parameter(self, radius):
+        return size_parameter(self.wavelen, self.n_medium,
+                              Quantity(np.array(radius), 'nm'))
 
-    assert_array_almost_equal(coeffs, coeffs_multi)
+    def scattering(self, m, radius, nstop):
+        """Returns the scattering coefficients (with nstop terms), the cross
+        sections (cscat, cext, cabs, cback, g), and the form factor for a
+        sphere with layer indices m and radii radius (in nm).
 
-    # calculate coefficients for a 3-layer particle with a core that
-    # is the same as the non-multilayer and shell thicknesses of zero
-    marray2 = np.array([[1.15, 1.15, 1.15]])
-    multi_radius2 = Quantity(np.array([100.0, 100.0, 100.0]),'nm')
-    xarray2 = size_parameter(wavelen, n_sample, multi_radius2)
-    coeffs_multi2 = mie._scatcoeffs(marray2, xarray2)
+        """
+        m = np.array([m])
+        x = self._size_parameter(radius)
+        return (mie._scatcoeffs(m, x, nstop),
+                np.array(mie.calc_cross_sections(m, x)),
+                mie.calc_ang_scat(m, x, self.angles))
 
-    assert_array_almost_equal(coeffs, coeffs_multi2)
+    # layer index ratios and radii (in nm), innermost first
+    @pytest.mark.parametrize("m_multi, radius_multi", [
+        # core the same as the homogeneous sphere and a shell of zero thickness
+        ([1.15, 1.15], [100.0, 100.0]),
+        # core the same as the homogeneous sphere and two shells of zero
+        # thickness
+        ([1.15, 1.15, 1.15], [100.0, 100.0, 100.0]),
+        # core the same as the homogeneous sphere and a shell index-matched to
+        # the medium
+        ([1.15, 1.0], [100.0, 110.0]),
+        # core the same as the homogeneous sphere and two shells index-matched
+        # to the medium
+        ([1.15, 1.0, 1.0], [100.0, 110.0, 120.0])],
+        ids=["zero-thickness shell", "two zero-thickness shells",
+             "index-matched shell", "two index-matched shells"])
+    def test_reduces_to_homogeneous(self, m_multi, radius_multi):
+        """Tests that a multilayer sphere with shells of zero thickness, or
+        with shells index-matched to the medium (m = 1), scatters in the same
+        way as the homogeneous core.
 
+        """
+        # use the same number of terms for both, so that the arrays of
+        # coefficients have the same shape; the extra terms for the
+        # homogeneous sphere are negligible
+        nstop = mie._nstop(self._size_parameter(radius_multi)[..., -1])
+        coeffs, cross_sections, form_factor = self.scattering([1.15], [100.0],
+                                                              nstop)
+        coeffs_multi, cross_sections_multi, form_factor_multi = \
+            self.scattering(m_multi, radius_multi, nstop)
 
-def test_scatcoeffs_multi_absorbing_particle():
-    # test that the scattering coefficients are the same for a real index ratio
-    # and a complex index ratio with a 0 imaginary component.
-    marray_real = np.array([[1.15, 1.2]])
-    marray_imag = np.array([[1.15 + 0j, 1.2 + 0j]])
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
+        # The differences come from rounding. Because rounding errors
+        # accumulate over the ~20 terms of the series, we expect errors of
+        # order 20 eps ~ 4e-15 relative to the largest value of each quantity,
+        # and we allow 1e-13.
+        assert_allclose(coeffs_multi, coeffs, rtol=0,
+                        atol=1e-13*np.max(np.abs(coeffs)))
+        # The cross sections are nondimensional (C * k^2). We set the absolute
+        # tolerance relative to cext because cabs is zero.
+        assert_allclose(cross_sections_multi, cross_sections, rtol=1e-13,
+                        atol=1e-13*cross_sections[1].item())
+        # The intensity near a minimum of the form factor has an error relative
+        # to the maximum intensity, not to its own value.
+        assert_allclose(form_factor_multi, form_factor, rtol=0,
+                        atol=1e-13*np.max(form_factor))
 
-    coeffs_multi_real = mie._scatcoeffs(marray_real, xarray)
-    coeffs_multi_imag = mie._scatcoeffs(marray_imag, xarray)
+    def test_real_and_complex_index(self):
+        """Tests that a real index ratio and a complex index ratio with zero
+        imaginary part give identical results.
 
-    assert_array_almost_equal(coeffs_multi_real, coeffs_multi_imag)
+        """
+        radius = [100.0, 110.0]
+        nstop = mie._nstop(self._size_parameter(radius)[..., -1])
+        real = self.scattering([1.15, 1.2], radius, nstop)
+        complex_ = self.scattering([1.15 + 0j, 1.2 + 0j], radius, nstop)
+        # the calculations are identical, so the results should be identical
+        for result_real, result_complex in zip(real, complex_):
+            assert_equal(result_real, result_complex)
 
 
 class TestMultilayerDroplets():
