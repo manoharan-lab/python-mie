@@ -354,7 +354,7 @@ class TestVectorizedInternalFunctions():
     _pis_and_taus() :
         not tested explicitly here, but tested implicitly in
         `test_vectorized_calc_ang_scat()`.  Vectorization over angles is tested
-        in `test_mie.py::test_pis_taus()`
+        in `test_mie.py::test_pis_and_taus_vectorized()`
     _scatcoeffs() :
         tested by `test_vectorized_scatcoeffs()`
     _multilayer_h() :

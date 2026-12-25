@@ -21,7 +21,7 @@ Tests for the mie module
 """
 
 from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
-from numpy.testing import assert_almost_equal, assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 
 
@@ -241,46 +241,44 @@ def test_incident_power_factor():
     assert_allclose(mie._incident_power_factor(u), closed_form, rtol=1e-14)
 
 
-def test_pis_taus():
-    '''
-    Checks that the vectorized pis_and_taus matches the scalar pis_and_taus
-    '''
+@pytest.mark.parametrize("thetas", [
+    np.array([0, np.pi/4, np.pi/2, np.pi]),
+    np.array([[0, np.pi/6, np.pi/4], [np.pi/2, 2*np.pi/3, np.pi]])],
+    ids=["1d", "2d"])
+def test_pis_and_taus_vectorized(thetas):
+    """Tests that _pis_and_taus() returns arrays with shape
+    thetas.shape + (nstop,), and that the values at each angle are identical
+    to those calculated for that angle alone. The vectorized and single-angle
+    calculations do the same arithmetic, so the results should be identical.
+    The values themselves are tested against the reference implementation in
+    test_against_reference.py.
 
-    # number of terms to keep
-    nstop = 3
+    """
+    nstop = 10
+    pis, taus = mie._pis_and_taus(nstop, thetas)
+    assert pis.shape == thetas.shape + (nstop,)
+    assert taus.shape == thetas.shape + (nstop,)
+    for index in np.ndindex(thetas.shape):
+        pis_i, taus_i = mie._pis_and_taus(nstop, thetas[index][np.newaxis])
+        assert_equal(pis[index], pis_i[0])
+        assert_equal(taus[index], taus_i[0])
 
-    # check that result for a vector input matches the result for a scalar input
-    theta = np.pi/4
-    pis, taus = mie._pis_and_taus(nstop,theta)
-    pis_v, taus_v = mie._pis_and_taus(nstop, np.array(theta))
 
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
+@pytest.mark.xfail(strict=True,
+                   reason="scalar theta gives a spurious leading axis")
+def test_pis_and_taus_scalar_shape():
+    """Tests that _pis_and_taus() returns arrays with shape (nstop,) for a
+    scalar angle. In general the shape should be [shape of thetas] + (nstop,).
+    Because a scalar thetas has shape equal to the empty tuple (), tuple
+    arithmetic gives shape (nstop,), with no other axes. We check that the
+    shape is not (1, nstop) because a spurious axis of length 1 broadcasts
+    silently and can lead to bugs.
 
-   # check that result for a vector input matches the result for a scalar input
-   # for a theta 1d array
-    theta = np.array([np.pi/4, np.pi/2, np.pi/3])
-    pis_v, taus_v = mie._pis_and_taus(nstop, theta)
-    pis = np.zeros((len(theta), nstop))
-    taus = np.zeros((len(theta), nstop))
-    for i in range(len(theta)):
-        pis[i,:], taus[i,:] = mie._pis_and_taus(nstop, theta[i])
-
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
-
-    # check that result for a vector input matches the result for a scalar input
-    # for a theta 2d array
-    theta = np.array([[np.pi/4, np.pi/2, np.pi/3],[np.pi/6, np.pi/4, np.pi/2]])
-    pis_v, taus_v = mie._pis_and_taus(nstop, theta)
-    pis = np.zeros((theta.shape[0], theta.shape[1], nstop))
-    taus = np.zeros((theta.shape[0], theta.shape[1], nstop))
-    for i in range(theta.shape[0]):
-        for j in range(theta.shape[1]):
-            pis[i,j,:], taus[i,j,:] = mie._pis_and_taus(nstop, theta[i,j])
-
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
+    """
+    nstop = 10
+    pis, taus = mie._pis_and_taus(nstop, np.pi/4)
+    assert pis.shape == (nstop,)
+    assert taus.shape == (nstop,)
 
 
 def test_differential_cross_section():
