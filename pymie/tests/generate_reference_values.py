@@ -83,10 +83,12 @@ MX_VALUES = [([1.5], [0.1]),
 
 # For large Im(x), Q_ext, Q_back, g, and S are sums of terms much larger in
 # magnitude than the result, so double precision can't give them to a fixed
-# relative tolerance, even when the coefficients are accurate. For example,
-# Claude finds that pymie's Q_ext has a relative error of ~1e-15 at x = 100+4j
-# but ~1e-8 at x = 50+10j. For particles with Im x above MAX_IMAG_X, we store
-# None for these quantities, and the tests skip them.
+# relative tolerance, even when the coefficients are accurate. The expected
+# relative error is eps times the condition number of the sum, sum|terms| /
+# |sum|. For Q_ext, the condition number is about 4 at x = 100+4j but about
+# 1e5 at x = 50+10j, and it is about 4e9 for the case with x = 1000+25j above.
+# For particles with Im x above MAX_IMAG_X, we store None for these quantities,
+# and the tests skip them.
 MAX_IMAG_X = 5
 
 # scattering angles (in radians) at which to calculate the amplitude scattering

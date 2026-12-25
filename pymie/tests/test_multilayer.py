@@ -205,7 +205,8 @@ class TestMultilayerDroplets():
             np.concatenate(mie.calc_efficiencies(*self.graded_sphere(n)))
             for n in [900, 1800, 3600]]
         # For second-order convergence, each doubling of the number of layers
-        # reduces the error by a factor of 4. Claude finds that the ratio
-        # deviates from 4 by at most 0.008 for these numbers of layers, and the
-        # deviation decreases as 1/n^2.
-        assert_allclose((q_n - q_2n)/(q_2n - q_4n), 4, rtol=0.02)
+        # reduces the error by a factor of 4. The next term in the error
+        # expansion of the midpoint rule changes the ratio by a relative amount
+        # of order (|m| x_L / n)^2, the square of the phase change across one
+        # layer, or about 0.03 for n = 900.
+        assert_allclose((q_n - q_2n)/(q_2n - q_4n), 4, rtol=0.05)

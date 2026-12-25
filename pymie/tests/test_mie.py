@@ -183,8 +183,9 @@ def test_cross_sections_fu_sudiarta_nonabsorbing_particle(method, n_particle,
     # Because the absorption is a difference of fluxes that cancel, it is zero
     # to within rounding error. We therefore need an absolute tolerance, scaled
     # to the size of the particle. We test the absorption efficiency (cabs
-    # divided by the dimensionless geometrical cross section pi |x|^2). Claude
-    # finds |Q_abs| up to 1e-13 for these cases.
+    # divided by the dimensionless geometrical cross section pi |x|^2). We
+    # expect rounding errors of order nstop * eps times efficiencies of order
+    # 1, or about 4e-14 for the largest sphere (nstop ~ 190).
     assert_allclose(cabs/(np.pi*np.abs(x)**2), 0, atol=1e-12)
 
 
@@ -494,13 +495,13 @@ def test_extinction_quasistatic_absorbing_medium(n_particle):
     """
     n_matrix = 1.33 + 0.133j
     m = np.array([n_particle/n_matrix])
-    x = np.array([0.01*n_matrix/n_matrix.real])
+    x = np.array([0.003*n_matrix/n_matrix.real])
     beta = (m**2 - 1)/(m**2 + 2)
     cext = mie.calc_cross_sections(m, x)[1]
     cext_quasistatic = 4*np.pi*np.abs(x)**2*np.imag(x*beta)
-    # The leading correction to the quasistatic limit is of order x^2. Claude
-    # finds a relative deviation of up to 5e-5 for these particles at
-    # Re(x) = 0.01, and it decreases as Re(x)^2.
+    # The leading correction to the dipole term is of relative order x^2,
+    # with a coefficient of order 1 that depends on m, so we expect a
+    # deviation of order 1e-5 at Re(x) = 0.003
     assert_allclose(cext, cext_quasistatic, rtol=1e-4)
 
 
