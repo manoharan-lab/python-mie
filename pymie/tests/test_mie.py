@@ -46,7 +46,8 @@ ABSORBING_PARTICLES = [
     ("gold", 0.62 + 2.08j, Quantity(517.0, "nm"), Quantity(2.5, "um")),
     ("dye", 1.9 + 0.6j, Quantity(450.0, "nm"), Quantity(0.25, "um")),
     ("dye", 1.9 + 0.6j, Quantity(450.0, "nm"), Quantity(2.5, "um")),
-    ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"), Quantity(0.25, "um")),
+    ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"),
+     Quantity(0.25, "um")),
     ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"), Quantity(2.5, "um")),
 ]
 
@@ -54,7 +55,8 @@ ABSORBING_PARTICLES = [
 @pytest.mark.parametrize("m, x", [([1.59/1.33 + 1e-4j], [11.0]),
                                   ([1.5], [1.0]),
                                   ([(0.62 + 2.08j)/1.33], [5.0]),
-                                  ([1.59/1.33, 1.45/1.33 + 1e-3j], [5.0, 10.0])])
+                                  ([1.59/1.33, 1.45/1.33 + 1e-3j],
+                                   [5.0, 10.0])])
 def test_cross_sections_match_efficiencies(m, x):
     """Test that the dimensionless cross sections from calc_cross_sections()
     equal pi x^2 times the efficiencies from calc_efficiencies() and that the

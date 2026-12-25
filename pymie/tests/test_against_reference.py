@@ -60,7 +60,6 @@ def test_riccati_psi_xi_matches_reference(values):
     xi = to_array(values["xi"])
     psi_pymie, xi_pymie = mie_specfuncs.riccati_psi_xi(z, values["nstop"])
 
-
     # In the oscillatory region (n <= |z|), psi_n is of order 1 but passes
     # through zeros, where relative errors are not meaningful (and depend on
     # platform-specific rounding), so we use an absolute tolerance there.  For

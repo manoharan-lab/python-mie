@@ -27,10 +27,11 @@ from .. import mie_specfuncs
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
+
 def mx(num_wavelen, num_layer, start_wavelen=400, end_wavelen=800,
-       start_radius = 100, end_radius = 1000,
-       start_n_particle = 1.33+0j, end_n_particle = 1.59+0j,
-       n_matrix = 1.0, return_all=False):
+       start_radius=100, end_radius=1000,
+       start_n_particle=1.33+0j, end_n_particle=1.59+0j,
+       n_matrix=1.0, return_all=False):
     """Convenience function to set up various combinations of wavelength and
     layer inputs to test functions.
 
@@ -44,7 +45,8 @@ def mx(num_wavelen, num_layer, start_wavelen=400, end_wavelen=800,
         radius = Quantity(start_radius, 'nm')
         n_particle = np.atleast_1d(start_n_particle)[np.newaxis, :]
     if num_wavelen > 1:
-        wavelen = Quantity(np.linspace(start_wavelen, end_wavelen, num_wavelen),
+        wavelen = Quantity(np.linspace(start_wavelen, end_wavelen,
+                                       num_wavelen),
                            'nm')
         # let index be the same at all wavelengths
         n_particle = np.ones((num_wavelen, num_layer))*n_particle
@@ -85,9 +87,9 @@ def test_parameter_shapes():
     # scalar index, scalar wavelen, scalar radius.  m and x should have shape
     # [1,1]
     m = index_ratio(1, 1)
-    assert m.shape == (1,1)
+    assert m.shape == (1, 1)
     x = size_parameter(wavelen[0], n_matrix, radius[0])
-    assert x.shape == (1,1)
+    assert x.shape == (1, 1)
 
     # multiple wavelengths, multiple layers. m and x should have shape
     # [num_wavelen, num_layer].
@@ -116,7 +118,7 @@ def test_parameter_shapes():
     wavelen = Quantity(400, 'nm')
     num_layer = 6
     radius = Quantity(np.linspace(0.85, 1.0, num_layer), 'um')
-    n_particle = np.linspace(1.33, 1.59, num_layer)[np.newaxis,:]
+    n_particle = np.linspace(1.33, 1.59, num_layer)[np.newaxis, :]
     m = index_ratio(n_particle, n_matrix)
     assert m.shape == (1, num_layer)
     x = size_parameter(wavelen, n_matrix, radius)
@@ -127,7 +129,7 @@ def test_parameter_shapes():
     num_wavelen = 8
     wavelen = Quantity(np.linspace(400, 800, num_wavelen), 'nm')
     radius = Quantity(0.85, 'um')
-    n_particle = np.linspace(1.33, 1.59, num_wavelen)[:,np.newaxis]
+    n_particle = np.linspace(1.33, 1.59, num_wavelen)[:, np.newaxis]
     m = index_ratio(n_particle, n_matrix)
     assert m.shape == (num_wavelen, 1)
     x = size_parameter(wavelen, n_matrix, radius)
@@ -298,8 +300,7 @@ class TestVectorizedSpecialFuncs():
         derz2s = mie_specfuncs.log_der_13(z2, nstop)
 
         # vectorized calculation of Q_n^l for all layers
-        Qnl_vec = mie_specfuncs.Qratio(z1, z2, nstop, dns1 = derz1s,
-                                       dns2 = derz2s)
+        Qnl_vec = mie_specfuncs.Qratio(z1, z2, nstop, dns1=derz1s, dns2=derz2s)
         # non-vectorized (loop-based) calculation of Q_n^l
         Qnl_loop = Qratio_loop(z1, z2, nstop, derz1s, derz2s)
 
@@ -327,8 +328,8 @@ class TestVectorizedSpecialFuncs():
 
         # note that inputs to R_psi must be 2-dimensional
         if np.isscalar(z1):
-            z1 = z1 * np.ones((1,1))
-            z2 = z2 * np.ones((1,1))
+            z1 = z1 * np.ones((1, 1))
+            z2 = z2 * np.ones((1, 1))
 
         # vectorized version
         dnz1 = mie_specfuncs.dn_1_down(z1, nmax + 1, nmax,
@@ -414,8 +415,10 @@ class TestVectorizedInternalFunctions():
 
     @pytest.mark.parametrize("num_wavelen", [1, 10, 100])
     def test_vectorized_nstop(self, num_wavelen):
-        # Just checks that the shape of nstop is correct
-        # (should scale with number of wavelengths)
+        """Checks that the shape of nstop is correct (should scale with number
+        of wavelengths)
+
+        """
         m, x = mx(num_wavelen=num_wavelen, num_layer=1, **self.mxargs)
         nstop = mie._nstop(x)
         assert np.atleast_1d(nstop).shape == (num_wavelen,)
@@ -702,7 +705,7 @@ class TestVectorizedUserFunctions():
         """
         m, x = mx(num_wavelen, num_layer, **self.mxargs)
         # make sure shape is [num_wavelen]
-        g = mie.calc_g(m,x)
+        g = mie.calc_g(m, x)
         expected_shape = (num_wavelen,)
         assert g.shape == expected_shape
 
@@ -870,7 +873,6 @@ class TestVectorizedUserFunctions():
         m, x, wavelen, radius, n_particle, n_matrix = \
             mx(num_wavelen=num_wavelen, num_layer=num_layer, **self.mxargs,
                return_all=True)
-        n_medium = 1.33
 
         # make array of wavelength and angles where at each wavelength there is
         # a different set of angles
