@@ -576,7 +576,12 @@ def test_extinction_plane_detector(n_particle, n_matrix, radius):
     incident_intensity = 0.5*np.real(np.conj(k))
     cext_detector = power_removed/incident_intensity * np.abs(k)**2
 
-    # Quadrature error dominates, up to 2e-5 (as measured by Claude)
+    # Claude argues that the trapezoid rule dominates the error. From the
+    # Euler-Maclaurin formula, the leading error for the integrand 2 pi rho
+    # flux(rho) is -(h^2/12) 2 pi flux(0), where h is the spacing in rho (the
+    # derivative of the integrand at rho_max is negligible). For these
+    # particles, this is at most about 2e-5 relative to cext.  So we set rtol
+    # to 1e-4.
     assert_allclose(cext, cext_detector, rtol=1e-4)
 
 

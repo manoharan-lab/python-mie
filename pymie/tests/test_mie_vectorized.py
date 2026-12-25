@@ -345,6 +345,7 @@ class TestVectorizedSpecialFuncs():
         assert_allclose(output_vec.imag, output.imag, rtol=self.rtol)
         assert_allclose(output_vec.real, output.real, rtol=self.rtol)
 
+
 class TestVectorizedInternalFunctions():
     """Test vectorization of the internal Mie calculation functions (the ones
     starting with an underscore) over wavelength and layers. These tests check
