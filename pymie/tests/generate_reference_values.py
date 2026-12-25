@@ -67,9 +67,13 @@ MX_VALUES = [([1.5], [0.1]),
              ([1.43 + 0.45j], [5.0]),
              ([0.47 + 1.56j], [1.0]),
              ([0.47 + 1.56j], [5.0]),
+             # polystyrene in the Rayleigh regime and gold (n = 0.143+3.68j at
+             # 658 nm) in air
+             ([1.59 + 1e-4j], [0.01]),
+             ([0.1425812 + 3.6813284j], [10.0]),
              # particles in an absorbing medium with n_medium ~ 1.33+0.05j. A
              # nonabsorbing particle (n = 1.5) has Im(m) < 0, and the fourth
-             # case is the absorbing particle above.
+             # case is the absorbing particle above (n = 1.9+0.6j).
              ([1.2], [1.0 + 0.04j]),
              ([1.126 - 0.042j], [10.0 + 0.4j]),
              ([1.126 - 0.042j], [100.0 + 4j]),
