@@ -14,9 +14,8 @@ dependencies = [
     "numpy",
     "pint",
     "scipy",
-    # pytest and pyyaml are needed for running unit tests
+    # pytest is needed for running unit tests
     "pytest",
-    "pyyaml",
 ]
 license-files = ["LICENSE",]
 

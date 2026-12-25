@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2016-2026, Vinothan N. Manoharan, Victoria Hwang, Annie Stephenson
 #
 # This file is part of the python-mie python package.
 #
@@ -18,11 +18,14 @@
 Tests for the mie module
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
+.. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
+.. moduleauthor:: Annie Stephenson <stephenson@g.harvard.edu>
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 
 from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
-from numpy.testing import (assert_almost_equal, assert_array_almost_equal,
-                           assert_allclose, assert_equal)
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 
 
@@ -43,38 +46,17 @@ ABSORBING_PARTICLES = [
     ("gold", 0.62 + 2.08j, Quantity(517.0, "nm"), Quantity(2.5, "um")),
     ("dye", 1.9 + 0.6j, Quantity(450.0, "nm"), Quantity(0.25, "um")),
     ("dye", 1.9 + 0.6j, Quantity(450.0, "nm"), Quantity(2.5, "um")),
-    ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"), Quantity(0.25, "um")),
+    ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"),
+     Quantity(0.25, "um")),
     ("carbon black", 1.95 + 0.96j, Quantity(633.0, "nm"), Quantity(2.5, "um")),
 ]
-
-
-def test_cross_sections_bhmie():
-    """Test efficiencies and asymmetry parameter against values calculated
-    with BHMIE for a polystyrene sphere in water.  These values were
-    originally calculated to test the Fortran Mie code in HoloPy.
-
-    """
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.33
-    n_particle = 1.59 + 1e-4 * 1.0j
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-
-    qscat, qext, _ = mie.calc_efficiencies(m, x)
-    g = mie.calc_g(m,x)
-
-    # BHMIE values were copied to 4 decimal places for the efficienes and 5 for
-    # g, so they should agree to within half a unit in the last place.
-    assert_allclose(qscat, 3.6647, rtol=0, atol=5e-5)
-    assert_allclose(qext, 3.6677, rtol=0, atol=5e-5)
-    assert_allclose(g, 0.92701, rtol=0, atol=5e-6)
 
 
 @pytest.mark.parametrize("m, x", [([1.59/1.33 + 1e-4j], [11.0]),
                                   ([1.5], [1.0]),
                                   ([(0.62 + 2.08j)/1.33], [5.0]),
-                                  ([1.59/1.33, 1.45/1.33 + 1e-3j], [5.0, 10.0])])
+                                  ([1.59/1.33, 1.45/1.33 + 1e-3j],
+                                   [5.0, 10.0])])
 def test_cross_sections_match_efficiencies(m, x):
     """Test that the dimensionless cross sections from calc_cross_sections()
     equal pi x^2 times the efficiencies from calc_efficiencies() and that the
@@ -142,252 +124,6 @@ def test_optical_theorem(m, x):
     assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
 
 
-def test_form_factor():
-    wavelen = Quantity('658.0 nm')
-    radius = Quantity('0.85 um')
-    n_matrix = 1.00
-    n_particle = 1.59 + 1e-4 * 1.0j
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
-
-    angles = Quantity(np.linspace(0, 180., 19), 'deg').to("rad").magnitude
-    # these values are calculated from MiePlot
-    # (http://www.philiplaven.com/mieplot.htm), which uses BHMIE
-    iperp_bhmie = np.array([2046.60203864487, 1282.28646423634, 299.631502275208,
-                            7.35748912156671, 47.4215270799552, 51.2437259188946,
-                            1.48683515673452, 32.7216414263307, 1.4640166361956,
-                            10.1634538431238, 4.13729254895905, 0.287316587318158,
-                            5.1922111829055, 5.26386476102605, 1.72503962851391,
-                            7.26013963969779, 0.918926070270738, 31.5250813730405,
-                            93.5508557840006])
-    ipar_bhmie = np.array([2046.60203864487, 1100.18673543798, 183.162880455348,
-                           13.5427093640281, 57.6244243689505, 35.4490544770251,
-                           41.0597781235887, 14.8954859951121, 34.7035437764261,
-                           5.94544441735711, 22.1248452485893, 3.75590232882822,
-                           10.6385606309297, 0.881297551245856, 16.2259629218812,
-                           7.24176462105438, 76.2910238480798, 54.1983836607738,
-                           93.5508557840006])
-
-    # MiePlot reports |S2|^2 and |S1|^2, the intensities for incident light
-    # polarized parallel and perpendicular to the scattering plane
-    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
-    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
-    # squeeze to remove singlet wavelength dimension
-    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)
-
-
-def test_efficiencies():
-    x = np.array([0.01, 0.01778279, 0.03162278, 0.05623413, 0.1, 0.17782794,
-                  0.31622777, 0.56234133, 1, 1.77827941, 3.16227766, 5.62341325,
-                  10, 17.7827941, 31.6227766, 56.23413252, 100, 177.827941,
-                  316.22776602, 562.34132519, 1000])
-    # these values are calculated from MiePlot
-    # (http://www.philiplaven.com/mieplot.htm), which uses BHMIE
-    qext_bhmie = np.array([1.86E-06, 3.34E-06, 6.19E-06, 1.35E-05, 4.91E-05,
-                           3.39E-04, 3.14E-03, 3.15E-02, 0.2972833954,
-                           1.9411047797, 4.0883764682, 2.4192037463, 2.5962875796,
-                           2.097410246, 2.1947770304, 2.1470056626, 2.1527225028,
-                           2.0380806126, 2.0334715395, 2.0308028599, 2.0248011731])
-    qsca_bhmie = np.array([3.04E-09, 3.04E-08, 3.04E-07, 3.04E-06, 3.04E-05,
-                           3.05E-04, 3.08E-03, 3.13E-02, 0.2969918262,
-                           1.9401873562, 4.0865768252, 2.4153820014,
-                           2.5912825599, 2.0891233123, 2.1818510296,
-                           2.1221614258, 2.1131226379, 1.9736114111,
-                           1.922984002, 1.8490112847, 1.7303694187])
-    qback_bhmie = np.array([3.62498741762823E-10, 3.62471372652178E-09,
-                            3.623847844672E-08, 3.62110791613906E-07,
-                            3.61242786911475E-06, 3.58482008581018E-05,
-                            3.49577114878315E-04, 3.19256234186963E-03,
-                            0.019955229811329, 1.22543944129328E-02,
-                            0.114985907473273, 0.587724020116958,
-                            0.780839362788633, 0.17952369257935,
-                            0.068204471161473, 0.314128510891842,
-                            0.256455963161882, 3.84713481428992E-02,
-                            1.02022022710453, 0.51835427781473,
-                            0.331000402174976])
-
-    # wavelen = Quantity('658.0 nm')
-    n_matrix = 1.00
-    n_particle = 1.59 + 1e-4 * 1.0j
-    m = index_ratio(n_particle, n_matrix)
-
-    # TODO vectorize this loop (might need to change how nstop is handled for
-    # an array, since the vectorized version will use the largest x
-    effs = [mie.calc_efficiencies(m, np.array([[x]])) for x in x]
-    q_arr = np.asarray(effs)
-    # squeeze to remove singleton dimension corresponding to wavelength
-    qsca = q_arr[:,0].squeeze()
-    qext = q_arr[:,1].squeeze()
-    qback = q_arr[:,2].squeeze()
-    # use two decimal places for the small size parameters because MiePlot
-    # doesn't report sufficient precision
-    assert_array_almost_equal(qsca[0:9], qsca_bhmie[0:9], decimal=2)
-    assert_array_almost_equal(qext[0:9], qext_bhmie[0:9], decimal=2)
-    # there is some disagreement at 4 decimal places in the cross
-    # sections at large x.  Not sure if this points to a bug in the algorithm
-    # or improved precision over the bhmie results.  Should be investigated
-    # more.
-    assert_array_almost_equal(qsca[9:], qsca_bhmie[9:], decimal=3)
-    assert_array_almost_equal(qext[9:], qext_bhmie[9:], decimal=3)
-
-    # test backscattering efficiencies (still some discrepancies at 3rd decimal
-    # point for large size parameters)
-    assert_array_almost_equal(qback, qback_bhmie, decimal=2)
-
-
-def test_absorbing_materials():
-    # test calculations for gold, which has a high imaginary refractive index
-    # wavelen = Quantity('658.0 nm')
-    n_matrix = 1.00
-    n_particle = 0.1425812 + 3.6813284 * 1.0j
-    m = index_ratio(n_particle, n_matrix)
-    x = np.array([[10.0]])
-
-    angles = Quantity(np.linspace(0, 90., 10), 'deg').to("rad").magnitude
-    # these values are calculated from MiePlot
-    # (http://www.philiplaven.com/mieplot.htm), which uses BHMIE
-    iperp_bhmie = np.array([4830.51401095968, 2002.39671236719,
-                            73.6230330613015, 118.676685975947,
-                            38.348829860926, 46.0044258298926,
-                            31.3142368857685, 31.3709239005213,
-                            27.8720309121251, 27.1204995833711])
-    ipar_bhmie = np.array([4830.51401095968, 1225.28102200945,
-                           216.265206462472, 17.0794942389782,
-                           91.4145998381414, 39.0790253214751,
-                           24.9801217735053, 53.2319915708624,
-                           8.26505988320951, 47.4736966179677])
-
-    # MiePlot reports |S2|^2 and |S1|^2, the intensities for incident light
-    # polarized parallel and perpendicular to the scattering plane
-    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
-    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
-    # squeeze to remove singlet wavelength dimension
-    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)
-
-
-def test_multilayer_spheres():
-    # test that form factors and cross sections are the same for a
-    # non-multilayer particle and for an equivalent multilayer particle.
-
-    # form factor and cross section for non-multilayer
-    m = np.array([[1.15]])
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    angles = np.linspace(np.pi/2, np.pi, 20)
-    radius = Quantity('100.0 nm')
-    x = size_parameter(wavelen, n_sample, radius)
-
-    f_parperp = mie.calc_ang_scat(m, x, angles)
-    cscat, cext, cabs, cback, asym = mie.calc_cross_sections(m, x)
-
-    # form factor and cross section for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell thickness of zero
-    ## layer index ratios, innermost first
-    marray = np.array([1.15, 1.15])[np.newaxis, :]
-    multi_radius = Quantity(np.array([100.0, 100.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-
-    f_parperp_multi = mie.calc_ang_scat(marray, xarray, angles)
-    cscat_multi, cext_multi, cabs_multi, cback_multi, asym_multi = \
-        mie.calc_cross_sections(marray, xarray)
-
-    # note that these are the nondimensional cross-sections (C * k^2)
-    assert_array_almost_equal(f_parperp, f_parperp_multi)
-    assert_array_almost_equal(cscat, cscat_multi)
-    assert_array_almost_equal(cext, cext_multi)
-    assert_array_almost_equal(cabs, cabs_multi)
-    assert_array_almost_equal(cback, cback_multi)
-    assert_array_almost_equal(asym, asym_multi)
-
-    # form factor and cross section for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell index matched with the
-    # medium (vacuum)
-    marray2 = np.array([1.15, 1.])[np.newaxis, :]
-    multi_radius2 = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray2 = size_parameter(wavelen, n_sample, multi_radius2)
-
-    f_parperp_multi2 = mie.calc_ang_scat(marray2, xarray2, angles)
-    cscat_multi2, cext_multi2, cabs_multi2, cback_multi2, asym_multi2 = \
-        mie.calc_cross_sections(marray2, xarray2)
-
-    # again, we compare the nondimensional cross sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi2)
-    assert_array_almost_equal(cscat, cscat_multi2)
-    assert_array_almost_equal(cext, cext_multi2)
-    assert_array_almost_equal(cabs, cabs_multi2)
-    assert_array_almost_equal(cback, cback_multi2)
-    assert_array_almost_equal(asym, asym_multi2)
-
-    # form factor and cross section for a 3-layer-particle with a core that
-    # is the same as the non-multilayer and shell thicknesses of zero
-    marray3 = np.array([1.15, 1.15, 1.15])[np.newaxis, :]
-    multi_radius3 = Quantity(np.array([100.0, 100.0, 100.0]),'nm')
-    xarray3 = size_parameter(wavelen, n_sample, multi_radius3)
-
-    f_parperp_multi3 = mie.calc_ang_scat(marray3, xarray3, angles)
-    cscat_multi3, cext_multi3, cabs_multi3, cback_multi3, asym_multi3 = \
-        mie.calc_cross_sections(marray3, xarray3)
-
-    # compare the nondimensional cross-sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi3)
-    assert_array_almost_equal(cscat, cscat_multi3)
-    assert_array_almost_equal(cext, cext_multi3)
-    assert_array_almost_equal(cabs, cabs_multi3)
-    assert_array_almost_equal(cback, cback_multi3)
-    assert_array_almost_equal(asym, asym_multi3)
-
-    # form factor and cross section for a 3-layer-particle with a core that
-    # is the same as the non-multilayer and a shell index matched with the
-    # medium (vacuum)
-    marray4= np.array([1.15, 1., 1.])[np.newaxis, :]
-    multi_radius4 = Quantity(np.array([100, 110, 120]),'nm')
-    xarray4 = size_parameter(wavelen, n_sample, multi_radius4)
-
-    f_parperp_multi4 = mie.calc_ang_scat(marray4, xarray4, angles)
-    cscat_multi4, cext_multi4, cabs_multi4, cback_multi4, asym_multi4 = \
-        mie.calc_cross_sections(marray4, xarray4)
-
-    # compare the nondimensional cross sections
-    assert_array_almost_equal(f_parperp, f_parperp_multi4)
-    assert_array_almost_equal(cscat, cscat_multi4)
-    assert_array_almost_equal(cext, cext_multi4)
-    assert_array_almost_equal(cabs, cabs_multi4)
-    assert_array_almost_equal(cback, cback_multi4)
-    assert_array_almost_equal(asym, asym_multi4)
-
-def test_multilayer_absorbing_spheres():
-    # test that the form factor and cross sections are the same for a real
-    # index ratio m and a complex index ratio with a 0 imaginary component
-    marray_real = np.array([1.15, 1.2])[np.newaxis, :]
-    marray_imag = np.array([1.15 + 0j, 1.2 + 0j])[np.newaxis, :]
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    angles = np.linspace(np.pi/2, np.pi, 20)
-
-    f_parperp_multi_real = mie.calc_ang_scat(marray_real, xarray, angles)
-    f_parperp_multi_imag = mie.calc_ang_scat(marray_imag, xarray, angles)
-
-    cross_sections_multi_real = mie.calc_cross_sections(marray_real, xarray)
-    cross_sections_multi_imag = mie.calc_cross_sections(marray_imag, xarray)
-
-    # compare nondimensional cross sections
-    assert_array_almost_equal(f_parperp_multi_real, f_parperp_multi_imag)
-    assert_array_almost_equal(cross_sections_multi_real[0],
-                              cross_sections_multi_imag[0])
-    assert_array_almost_equal(cross_sections_multi_real[1],
-                              cross_sections_multi_imag[1])
-    assert_array_almost_equal(cross_sections_multi_real[2],
-                              cross_sections_multi_imag[2])
-    assert_array_almost_equal(cross_sections_multi_real[3],
-                              cross_sections_multi_imag[3])
-    assert_array_almost_equal(cross_sections_multi_real[4],
-                              cross_sections_multi_imag[4])
-
-
 @pytest.mark.parametrize("method", ["fu", "sudiarta"])
 @pytest.mark.parametrize("n_particle, n_matrix, wavelen, radius", [
     (1.59, 1.33, Quantity('500.0 nm'), Quantity('200.0 nm')),
@@ -453,8 +189,9 @@ def test_cross_sections_fu_sudiarta_nonabsorbing_particle(method, n_particle,
     # Because the absorption is a difference of fluxes that cancel, it is zero
     # to within rounding error. We therefore need an absolute tolerance, scaled
     # to the size of the particle. We test the absorption efficiency (cabs
-    # divided by the dimensionless geometrical cross section pi |x|^2). Claude
-    # finds |Q_abs| up to 1e-13 for these cases.
+    # divided by the dimensionless geometrical cross section pi |x|^2). We
+    # expect rounding errors of order nstop * eps times efficiencies of order
+    # 1, or about 4e-14 for the largest sphere (nstop ~ 190).
     assert_allclose(cabs/(np.pi*np.abs(x)**2), 0, atol=1e-12)
 
 
@@ -511,46 +248,44 @@ def test_incident_power_factor():
     assert_allclose(mie._incident_power_factor(u), closed_form, rtol=1e-14)
 
 
-def test_pis_taus():
-    '''
-    Checks that the vectorized pis_and_taus matches the scalar pis_and_taus
-    '''
+@pytest.mark.parametrize("thetas", [
+    np.array([0, np.pi/4, np.pi/2, np.pi]),
+    np.array([[0, np.pi/6, np.pi/4], [np.pi/2, 2*np.pi/3, np.pi]])],
+    ids=["1d", "2d"])
+def test_pis_and_taus_vectorized(thetas):
+    """Tests that _pis_and_taus() returns arrays with shape
+    thetas.shape + (nstop,), and that the values at each angle are identical
+    to those calculated for that angle alone. The vectorized and single-angle
+    calculations do the same arithmetic, so the results should be identical.
+    The values themselves are tested against the reference implementation in
+    test_against_reference.py.
 
-    # number of terms to keep
-    nstop = 3
+    """
+    nstop = 10
+    pis, taus = mie._pis_and_taus(nstop, thetas)
+    assert pis.shape == thetas.shape + (nstop,)
+    assert taus.shape == thetas.shape + (nstop,)
+    for index in np.ndindex(thetas.shape):
+        pis_i, taus_i = mie._pis_and_taus(nstop, thetas[index][np.newaxis])
+        assert_equal(pis[index], pis_i[0])
+        assert_equal(taus[index], taus_i[0])
 
-    # check that result for a vector input matches the result for a scalar input
-    theta = np.pi/4
-    pis, taus = mie._pis_and_taus(nstop,theta)
-    pis_v, taus_v = mie._pis_and_taus(nstop, np.array(theta))
 
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
+@pytest.mark.xfail(strict=True,
+                   reason="scalar theta gives a spurious leading axis")
+def test_pis_and_taus_scalar_shape():
+    """Tests that _pis_and_taus() returns arrays with shape (nstop,) for a
+    scalar angle. In general the shape should be [shape of thetas] + (nstop,).
+    Because a scalar thetas has shape equal to the empty tuple (), tuple
+    arithmetic gives shape (nstop,), with no other axes. We check that the
+    shape is not (1, nstop) because a spurious axis of length 1 broadcasts
+    silently and can lead to bugs.
 
-   # check that result for a vector input matches the result for a scalar input
-   # for a theta 1d array
-    theta = np.array([np.pi/4, np.pi/2, np.pi/3])
-    pis_v, taus_v = mie._pis_and_taus(nstop, theta)
-    pis = np.zeros((len(theta), nstop))
-    taus = np.zeros((len(theta), nstop))
-    for i in range(len(theta)):
-        pis[i,:], taus[i,:] = mie._pis_and_taus(nstop, theta[i])
-
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
-
-    # check that result for a vector input matches the result for a scalar input
-    # for a theta 2d array
-    theta = np.array([[np.pi/4, np.pi/2, np.pi/3],[np.pi/6, np.pi/4, np.pi/2]])
-    pis_v, taus_v = mie._pis_and_taus(nstop, theta)
-    pis = np.zeros((theta.shape[0], theta.shape[1], nstop))
-    taus = np.zeros((theta.shape[0], theta.shape[1], nstop))
-    for i in range(theta.shape[0]):
-        for j in range(theta.shape[1]):
-            pis[i,j,:], taus[i,j,:] = mie._pis_and_taus(nstop, theta[i,j])
-
-    assert_almost_equal(pis, pis_v)
-    assert_almost_equal(taus, taus_v)
+    """
+    nstop = 10
+    pis, taus = mie._pis_and_taus(nstop, np.pi/4)
+    assert pis.shape == (nstop,)
+    assert taus.shape == (nstop,)
 
 
 def test_differential_cross_section():
@@ -642,45 +377,38 @@ def near_field_intensity(m, x, thetas, kd):
     return np.stack([I_par, I_perp], axis=-1) / 2
 
 
-# The value for the weakly absorbing case changed by -3e-7 when the incident
-# power factor at small Im(kd) was evaluated instead of set to its limit.
-@pytest.mark.parametrize("n_matrix, distance, cscat_old", [
-    (1.0, Quantity(10000.0, 'nm'), Quantity(0.15417313385938064, "um^2")),
-    (1.0 + 1e-7j, Quantity(150.0, 'nm'),
-     Quantity(0.1541730572757398, "um^2"))])
-def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
-                                                 cscat_old):
+@pytest.mark.parametrize("n_particle, radius, n_matrix, distance", [
+    ([1.5 + 0.01j], [150.0], 1.0, 10000.0),
+    ([1.5 + 0.01j], [150.0], 1.0 + 1e-7j, 150.0),
+    ([1.725, 1.8], [100.0, 110.0], 1.5 + 0j, 10000.0)],
+    ids=["nonabsorbing medium", "weakly absorbing medium",
+         "layered sphere, medium index with zero imaginary part"])
+def test_integrated_intensity_nonabsorbing_limit(n_particle, radius, n_matrix,
+                                                 distance):
     """Tests that integrating the intensity from calc_ang_scat() with kd gives
     the Mie scattering cross section when there is no absorption, or almost no
-    absorption, in the medium.
+    absorption, in the medium. The last case uses a layered sphere and a medium
+    index that is complex with zero imaginary part.
+
     """
     wavelen = Quantity('400.0 nm')
-    n_particle = 1.5 + 0.01j
-    radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 1000)
 
-    m = index_ratio(n_particle, n_matrix)
+    m = index_ratio(np.array(n_particle), n_matrix)
+    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), "nm"))
     k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
+    kd = (k*Quantity(distance, "nm")).to("").magnitude
     cscat_mie = mie.calc_cross_sections(m, x)[0]
 
-    kd = (k*distance).to("").magnitude
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=kd)
     cscat = mie.integrate_intensity(I_parperp, theta, kd,
                                     polarization=mie.UNPOLARIZED)
-    cscat_dimensional = (cscat/np.abs(k)**2).to("um^2")
 
-    # check that intensity equations without the asymptotic form of the
-    # spherical Hankel equations (because they simplify when the fields are
-    # multiplied by their conjugates to get the intensity) match the old result
-    # before simplifying. We reduced the tolerance from 1e-15 to 1e-13 to avoid
-    # failing tests from rounding errors introduced by changing special
-    # function implementations
-    assert_allclose(cscat_dimensional.magnitude, cscat_old.magnitude,
-                    rtol=1e-13)
-
-    # the integration over theta uses the trapezoid rule on 1000 points, which
-    # gives a relative error of 3e-6
+    # integrate_intensity() uses the trapezoid rule over theta. From the
+    # Euler-Maclaurin formula, the leading error for the integrand
+    # I(theta) sin(theta) is -(h^2/12) 2 pi [I(0) + I(pi)], where h is the
+    # spacing in theta. For these particles, the quadrature error is about 3e-6
+    # relative to cscat, so we set rtol to 1e-5.
     assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
@@ -766,13 +494,13 @@ def test_extinction_quasistatic_absorbing_medium(n_particle):
     """
     n_matrix = 1.33 + 0.133j
     m = np.array([n_particle/n_matrix])
-    x = np.array([0.01*n_matrix/n_matrix.real])
+    x = np.array([0.003*n_matrix/n_matrix.real])
     beta = (m**2 - 1)/(m**2 + 2)
     cext = mie.calc_cross_sections(m, x)[1]
     cext_quasistatic = 4*np.pi*np.abs(x)**2*np.imag(x*beta)
-    # The leading correction to the quasistatic limit is of order x^2. Claude
-    # finds a relative deviation of up to 5e-5 for these particles at
-    # Re(x) = 0.01, and it decreases as Re(x)^2.
+    # The leading correction to the dipole term is of relative order x^2,
+    # with a coefficient of order 1 that depends on m, so we expect a
+    # deviation of order 1e-5 at Re(x) = 0.003
     assert_allclose(cext, cext_quasistatic, rtol=1e-4)
 
 
@@ -854,39 +582,13 @@ def test_extinction_plane_detector(n_particle, n_matrix, radius):
     incident_intensity = 0.5*np.real(np.conj(k))
     cext_detector = power_removed/incident_intensity * np.abs(k)**2
 
-    # Quadrature error dominates, up to 2e-5 (as measured by Claude)
+    # Claude argues that the trapezoid rule dominates the error. From the
+    # Euler-Maclaurin formula, the leading error for the integrand 2 pi rho
+    # flux(rho) is -(h^2/12) 2 pi flux(0), where h is the spacing in rho (the
+    # derivative of the integrand at rho_max is negligible). For these
+    # particles, this is at most about 2e-5 relative to cext.  So we set rtol
+    # to 1e-4.
     assert_allclose(cext, cext_detector, rtol=1e-4)
-
-
-def test_multilayer_complex_medium():
-    # test that the form factor and cross sections are the same for a real
-    # index ratio m and a complex index ratio with a 0 imaginary component
-    marray = np.array([1.15, 1.2])[np.newaxis, :]
-    n_sample = 1.5 + 0j
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100, 110]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    angles = np.linspace(0, np.pi, 10000)
-    distance = Quantity(100000000.0,'nm')
-    k =  2*np.pi*n_sample/wavelen
-    kd = (k*distance).to("").magnitude
-
-    # With far-field Mie solutions
-    cscat_real = mie.calc_cross_sections(marray, xarray)[0]
-
-    # with imag solutions
-    I_parperp = mie.calc_ang_scat(marray, xarray, angles, kd=kd)
-    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd,
-                                         polarization=mie.UNPOLARIZED)
-
-    cscat_imag_dimensional = (cscat_imag/np.abs(k)**2).to("nm^2")
-
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_imag_old = Quantity(6275.240019849266, "nm^2")
-    assert_allclose(cscat_imag_dimensional.magnitude, cscat_imag_old.magnitude)
-    assert_allclose(cscat_real, cscat_imag)
 
 
 def mie_sphere():

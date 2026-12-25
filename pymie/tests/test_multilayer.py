@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2017-2026, Vinothan N. Manoharan, Victoria Hwang
 #
 # This file is part of the python-mie python package.
 #
@@ -15,123 +15,202 @@
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <http://www.gnu.org/licenses/>.
 """
-Tests for the multilayer_sphere_lib module
+Tests for multilayer spheres in the mie module
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 .. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
-import os
 from .. import Quantity, size_parameter, np, mie
-from numpy.testing import assert_array_almost_equal, assert_allclose
-import yaml
+from numpy.testing import assert_allclose, assert_equal
+import pytest
 
-def test_scatcoeffs_multi():
-    # test that the scattering coefficients are the same for a non-multilayer
-    # particle and for an equivalent multilayer particle
 
-    # calculate coefficients for the non-multilayer
-    m = np.array([1.15])[:, np.newaxis]
-    n_sample = 1.5
+class TestMultilayerEquivalence():
+    """Tests that multilayer spheres give the same scattering coefficients,
+    cross sections, and form factor as equivalent spheres.
+
+    """
     wavelen = Quantity('500.0 nm')
-    radius = Quantity('100.0 nm')
-    x = size_parameter(wavelen, n_sample, radius)
-    nstop = mie._nstop(x)
-    coeffs = mie._scatcoeffs(m, x, nstop)
+    n_medium = 1.5
+    angles = np.linspace(np.pi/2, np.pi, 20)
 
-    # calculate coefficients for a multilayer particle with a core that
-    # is the same as the non-multilayer and a shell thickness of zero
-    marray = np.array([[1.15, 1.15]])  # layer index ratios, innermost first
-    multi_radius = Quantity(np.array([100.0, 100.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    coeffs_multi = mie._scatcoeffs(marray, xarray)
+    def _size_parameter(self, radius):
+        return size_parameter(self.wavelen, self.n_medium,
+                              Quantity(np.array(radius), 'nm'))
 
-    assert_array_almost_equal(coeffs, coeffs_multi)
+    def scattering(self, m, radius, nstop):
+        """Returns the scattering coefficients (with nstop terms), the cross
+        sections (cscat, cext, cabs, cback, g), and the form factor for a
+        sphere with layer indices m and radii radius (in nm).
 
-    # calculate coefficients for a 3-layer particle with a core that
-    # is the same as the non-multilayer and shell thicknesses of zero
-    marray2 = np.array([[1.15, 1.15, 1.15]])
-    multi_radius2 = Quantity(np.array([100.0, 100.0, 100.0]),'nm')
-    xarray2 = size_parameter(wavelen, n_sample, multi_radius2)
-    coeffs_multi2 = mie._scatcoeffs(marray2, xarray2)
+        """
+        m = np.array([m])
+        x = self._size_parameter(radius)
+        return (mie._scatcoeffs(m, x, nstop),
+                np.array(mie.calc_cross_sections(m, x)),
+                mie.calc_ang_scat(m, x, self.angles))
 
-    assert_array_almost_equal(coeffs, coeffs_multi2)
+    # layer index ratios and radii (in nm), innermost first
+    @pytest.mark.parametrize("m_multi, radius_multi", [
+        # core the same as the homogeneous sphere and a shell of zero thickness
+        ([1.15, 1.15], [100.0, 100.0]),
+        # core the same as the homogeneous sphere and two shells of zero
+        # thickness
+        ([1.15, 1.15, 1.15], [100.0, 100.0, 100.0]),
+        # core the same as the homogeneous sphere and a shell index-matched to
+        # the medium
+        ([1.15, 1.0], [100.0, 110.0]),
+        # core the same as the homogeneous sphere and two shells index-matched
+        # to the medium
+        ([1.15, 1.0, 1.0], [100.0, 110.0, 120.0])],
+        ids=["zero-thickness shell", "two zero-thickness shells",
+             "index-matched shell", "two index-matched shells"])
+    def test_reduces_to_homogeneous(self, m_multi, radius_multi):
+        """Tests that a multilayer sphere with shells of zero thickness, or
+        with shells index-matched to the medium (m = 1), scatters in the same
+        way as the homogeneous core.
 
-def test_scatcoeffs_multi_absorbing_particle():
-    # test that the scattering coefficients are the same for a real index ratio
-    # and a complex index ratio with a 0 imaginary component.
-    marray_real = np.array([[1.15, 1.2]])
-    marray_imag = np.array([[1.15 + 0j, 1.2 + 0j]])
-    n_sample = 1.5
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100.0, 110.0]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
+        """
+        # use the same number of terms for both, so that the arrays of
+        # coefficients have the same shape; the extra terms for the
+        # homogeneous sphere are negligible
+        nstop = mie._nstop(self._size_parameter(radius_multi)[..., -1])
+        coeffs, cross_sections, form_factor = self.scattering([1.15], [100.0],
+                                                              nstop)
+        coeffs_multi, cross_sections_multi, form_factor_multi = \
+            self.scattering(m_multi, radius_multi, nstop)
 
-    coeffs_multi_real = mie._scatcoeffs(marray_real, xarray)
-    coeffs_multi_imag = mie._scatcoeffs(marray_imag, xarray)
+        # The differences come from rounding. Because rounding errors
+        # accumulate over the ~20 terms of the series, we expect errors of
+        # order 20 eps ~ 4e-15 relative to the largest value of each quantity,
+        # and we allow 1e-13.
+        assert_allclose(coeffs_multi, coeffs, rtol=0,
+                        atol=1e-13*np.max(np.abs(coeffs)))
+        # The cross sections are nondimensional (C * k^2). We set the absolute
+        # tolerance relative to cext because cabs is zero.
+        assert_allclose(cross_sections_multi, cross_sections, rtol=1e-13,
+                        atol=1e-13*cross_sections[1].item())
+        # The intensity near a minimum of the form factor has an error relative
+        # to the maximum intensity, not to its own value.
+        assert_allclose(form_factor_multi, form_factor, rtol=0,
+                        atol=1e-13*np.max(form_factor))
 
-    assert_array_almost_equal(coeffs_multi_real, coeffs_multi_imag)
+    def test_real_and_complex_index(self):
+        """Tests that a real index ratio and a complex index ratio with zero
+        imaginary part give identical results.
 
-def test_sooty_particles():
-    '''
-    Test multilayered sphere scattering coefficients by comparison of
-    radiometric quantities.
+        """
+        radius = [100.0, 110.0]
+        nstop = mie._nstop(self._size_parameter(radius)[..., -1])
+        real = self.scattering([1.15, 1.2], radius, nstop)
+        complex_ = self.scattering([1.15 + 0j, 1.2 + 0j], radius, nstop)
+        # the calculations are identical, so the results should be identical
+        for result_real, result_complex in zip(real, complex_):
+            assert_equal(result_real, result_complex)
 
-    We will use the data in [Yang2003]_ Table 3 on  p. 1717, cases
-    2, 3, and 4 as our gold standard.
-    '''
+
+class TestMultilayerDroplets():
+    """Tests of multilayer spheres modeling a water droplet (x = 100)
+    containing an absorbing material (m = 2+1j) with an overall volume fraction
+    of 0.1, as defined by Mackowski, Altenkirch, Menguc [Appl. Opt. 29, 1551
+    (1990)].
+
+    Adapted from a test in HoloPy written by Jerome Fung.
+
+    """
     # size parameter corresponding to outer radius
     x_L = 100
 
     # index ratios
     m_med = 1.33
-    m_abs = 2. + 1.j
+    m_abs = 2.0 + 1.0j
 
     # volume fraction
     f_v = 0.1
 
-    def efficiencies_from_scat_units(m, x):
-        asbs = mie._scatcoeffs(m, x)
-        qs = np.array(mie._cross_sections(*asbs, x)) * 2 / x_L**2
-        # squeeze out singleton wavelen dimension
-        qs = qs.squeeze()
-        # there is a factor of 2 conventional difference between
-        # "backscattering" and "radar backscattering" efficiencies.
-        return np.array([qs[1], qs[0], qs[2]*4*np.pi/2.])
+    def graded_sphere(self, n_layers):
+        """Helper method to return m and x for case 4 of Mackowski, Altenkirch,
+        Menguc for a specified number of layers. As Mackowski, Altenkirch,
+        Menguc note, "the particular type of particle considered here consists
+        of a mixture of absorbing, sub-micron sized particles suspended in a
+        droplet of water...the mixture is assumed to be characterized by a
+        radially dependent effective refractive index, m_eff(r)." The volume
+        fraction is assumed to vary with radius as f(r) = (4/3)(r/a) f_v, where
+        f_v is the overall volume fraction in the droplet. The droplet is
+        divided into layers of equal thickness, each with the index at its
+        midpoint. Maxwell-Garnett is used to calculate the effective index of
+        each layer.
 
-    # first case: absorbing core
-    x_ac = np.array([[f_v**(1./3.) * x_L, x_L]])
-    m_ac = np.array([[m_abs, m_med]])
+        """
+        x = np.arange(1, n_layers + 1) * self.x_L / n_layers
+        # calculate volume fraction of each layer
+        f = 4/3 * (x - self.x_L/(2*n_layers))/self.x_L * self.f_v
+        beta = ((self.m_abs**2 - self.m_med**2)
+                / (self.m_abs**2 + 2*self.m_med**2))
+        # Maxwell-Garnett relation for index ratio of each layer
+        m = self.m_med * np.sqrt(1 + 3*f*beta / (1 - f*beta))
+        return m[np.newaxis, :], x[np.newaxis, :]
 
-    # second case: absorbing shell
-    x_as = np.array([[(1. - f_v)**(1./3.), 1.]]) * x_L
-    m_as = np.array([[m_med, m_abs]])
+    def test_sooty_particles(self):
+        """Test multilayered sphere scattering coefficients by comparison of
+        radiometric quantities to published values. We test against Yang [Appl.
+        Opt. 42, 1710 (2003)], Table 3 on p. 1717, cases 2, 3, and 4. Yang
+        doesn't specify the number of layers in case 4, but the numbers are
+        compared to those of Mackowski, who used 100 layers. Also Yang's case 4
+        values match pymie's for 100 layers with the index at each layer's
+        midpoint. We use Yang's values because they are specified to higher
+        precision than Mackowski, Altenkirch, Menguc.
 
-    # third case: smooth distribution (900 layers)
-    n_layers = 900
-    x_sm = (np.arange(1, n_layers + 1) * x_L / n_layers)[np.newaxis, :]
-    beta = (m_abs**2 - m_med**2) / (m_abs**2 + 2. * m_med**2)
-    f = 4./3. * (x_sm / x_L) * f_v
-    m_sm = m_med * np.sqrt(1. + 3. * f * beta / (1. - f * beta))
+        However, we do use the values from Mackowski/Altenkirch/Menguc for case
+        2 instead of Yang's values. Yang's Q_back (2.61685) differs
+        significantly from that of Mackowski, Altenkirch, Menguc (2.625, their
+        Table II) and it also differs from pymie's value by 3e-3. Jerome Fung
+        found that this difference came from the order at which the downward
+        recurrence for the logarithmic derivative begins: HoloPy's earlier
+        multilayer code reproduced Yang's value, but starting the recurrence at
+        a higher order gave 2.62509 (HoloPy commit 0032bc5, 2016). The
+        recurrence issue also appears to affect Q_ext and Q_sca from Yang for
+        case 2, though to a lesser extent.
 
-    location = os.path.split(os.path.abspath(__file__))[0]
-    gold_name = os.path.join(location, 'gold',
-                             'gold_multilayer')
-    gold_file = open(gold_name + '.yaml')
-    gold = np.array(yaml.safe_load(gold_file))
-    gold_file.close()
+        """
+        # Q_ext, Q_sca, Q_back, and the absolute tolerance set by the precision
+        # of the published values, for an absorbing core (from Mackowski,
+        # Altenkirch, Menguc, Table II, 4 significant figures), an absorbing
+        # shell, and the graded distribution of case 4 (both from Yang, 5
+        # decimal places)
+        cases = [(np.array([[self.m_abs, self.m_med]]),
+                  np.array([[self.f_v**(1/3), 1]]) * self.x_L,
+                  [2.207, 1.873, 2.625], 5e-4),
+                 (np.array([[self.m_med, self.m_abs]]),
+                  np.array([[(1 - self.f_v)**(1/3), 1]]) * self.x_L,
+                  [2.09947, 1.29372, 0.19948], 5e-6),
+                 (*self.graded_sphere(100),
+                  [2.08933, 1.12213, 0.03399], 5e-6)]
 
-    assert_allclose(efficiencies_from_scat_units(m_ac, x_ac), gold[0],
-                    rtol = 1e-3)
-    assert_allclose(efficiencies_from_scat_units(m_as, x_as), gold[1],
-                    rtol = 2e-5)
-    sooty_efficiencies = efficiencies_from_scat_units(m_sm, x_sm)
-    assert_allclose(sooty_efficiencies, gold[2], rtol = 1e-3)
+        for m, x, expected, atol in cases:
+            qsca, qext, qback = mie.calc_efficiencies(m, x)
+            # The published Q_back is the "radar" backscattering efficiency,
+            # which is 4 pi times the one returned by calc_efficiencies()
+            efficiencies = np.concatenate([qext, qsca, 4*np.pi*qback])
+            # pymie agrees with the published values to within half a unit in
+            # the last reported digit
+            assert_allclose(efficiencies, expected, rtol=0, atol=atol)
 
-    # also ensure that we get the same efficiencies from calc_efficiencies()
-    # for the 900-layer particle
-    qscat, qext, qback = mie.calc_efficiencies(m_sm, x_sm)
-    # Rearrange to match order in gold file.  We multiply qback by 4 pi to get
-    # the radar backscattering efficiency (factor of 2 is included in
-    # calc_efficiencies())
-    efficiencies = np.concatenate((qext, qscat, qback*4*np.pi))
-    assert_allclose(efficiencies, sooty_efficiencies)
+    def test_convergence(self):
+        """Tests that the efficiencies of the graded sphere, approximated by n
+        layers with the index of each layer taken at its midpoint, converge as
+        1/n^2 (as expected for the midpoint rule). This test also serves as a
+        stress test of the multilayer calculation, with up to 3600 layers.
+
+        """
+        q_n, q_2n, q_4n = [
+            np.concatenate(mie.calc_efficiencies(*self.graded_sphere(n)))
+            for n in [900, 1800, 3600]]
+        # For second-order convergence, each doubling of the number of layers
+        # reduces the error by a factor of 4. The next term in the error
+        # expansion of the midpoint rule changes the ratio by a relative amount
+        # of order (|m| x_L / n)^2, the square of the phase change across one
+        # layer, or about 0.03 for n = 900.
+        assert_allclose((q_n - q_2n)/(q_2n - q_4n), 4, rtol=0.05)

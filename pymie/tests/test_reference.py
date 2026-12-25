@@ -205,7 +205,8 @@ def test_internal_coeffs_index_matched():
 
 
 @pytest.mark.parametrize("m, x", [(1.5, 10.0), (0.8, 10.0), (1.5 + 0.1j, 10.0),
-                                  (1.9 + 0.6j, 3.0), (1.5 + 0.1j, 10.0 + 0.1j)])
+                                  (1.9 + 0.6j, 3.0),
+                                  (1.5 + 0.1j, 10.0 + 0.1j)])
 def test_internal_coeffs_boundary_conditions(m, x):
     """Test that the internal and scattering coefficients together satisfy
     the boundary conditions at the surface of the sphere, which (along with

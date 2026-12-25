@@ -67,9 +67,13 @@ MX_VALUES = [([1.5], [0.1]),
              ([1.43 + 0.45j], [5.0]),
              ([0.47 + 1.56j], [1.0]),
              ([0.47 + 1.56j], [5.0]),
+             # polystyrene in the Rayleigh regime and gold (n = 0.143+3.68j at
+             # 658 nm) in air
+             ([1.59 + 1e-4j], [0.01]),
+             ([0.1425812 + 3.6813284j], [10.0]),
              # particles in an absorbing medium with n_medium ~ 1.33+0.05j. A
              # nonabsorbing particle (n = 1.5) has Im(m) < 0, and the fourth
-             # case is the absorbing particle above.
+             # case is the absorbing particle above (n = 1.9+0.6j).
              ([1.2], [1.0 + 0.04j]),
              ([1.126 - 0.042j], [10.0 + 0.4j]),
              ([1.126 - 0.042j], [100.0 + 4j]),
@@ -79,10 +83,12 @@ MX_VALUES = [([1.5], [0.1]),
 
 # For large Im(x), Q_ext, Q_back, g, and S are sums of terms much larger in
 # magnitude than the result, so double precision can't give them to a fixed
-# relative tolerance, even when the coefficients are accurate. For example,
-# Claude finds that pymie's Q_ext has a relative error of ~1e-15 at x = 100+4j
-# but ~1e-8 at x = 50+10j. For particles with Im x above MAX_IMAG_X, we store
-# None for these quantities, and the tests skip them.
+# relative tolerance, even when the coefficients are accurate. The expected
+# relative error is eps times the condition number of the sum, sum|terms| /
+# |sum|. For Q_ext, the condition number is about 4 at x = 100+4j but about
+# 1e5 at x = 50+10j, and it is about 4e9 for the case with x = 1000+25j above.
+# For particles with Im x above MAX_IMAG_X, we store None for these quantities,
+# and the tests skip them.
 MAX_IMAG_X = 5
 
 # scattering angles (in radians) at which to calculate the amplitude scattering
