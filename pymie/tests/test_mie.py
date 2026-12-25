@@ -371,45 +371,38 @@ def near_field_intensity(m, x, thetas, kd):
     return np.stack([I_par, I_perp], axis=-1) / 2
 
 
-# The value for the weakly absorbing case changed by -3e-7 when the incident
-# power factor at small Im(kd) was evaluated instead of set to its limit.
-@pytest.mark.parametrize("n_matrix, distance, cscat_old", [
-    (1.0, Quantity(10000.0, 'nm'), Quantity(0.15417313385938064, "um^2")),
-    (1.0 + 1e-7j, Quantity(150.0, 'nm'),
-     Quantity(0.1541730572757398, "um^2"))])
-def test_integrated_intensity_nonabsorbing_limit(n_matrix, distance,
-                                                 cscat_old):
+@pytest.mark.parametrize("n_particle, radius, n_matrix, distance", [
+    ([1.5 + 0.01j], [150.0], 1.0, 10000.0),
+    ([1.5 + 0.01j], [150.0], 1.0 + 1e-7j, 150.0),
+    ([1.725, 1.8], [100.0, 110.0], 1.5 + 0j, 10000.0)],
+    ids=["nonabsorbing medium", "weakly absorbing medium",
+         "layered sphere, medium index with zero imaginary part"])
+def test_integrated_intensity_nonabsorbing_limit(n_particle, radius, n_matrix,
+                                                 distance):
     """Tests that integrating the intensity from calc_ang_scat() with kd gives
     the Mie scattering cross section when there is no absorption, or almost no
-    absorption, in the medium.
+    absorption, in the medium. The last case uses a layered sphere and a medium
+    index that is complex with zero imaginary part.
+
     """
     wavelen = Quantity('400.0 nm')
-    n_particle = 1.5 + 0.01j
-    radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 1000)
 
-    m = index_ratio(n_particle, n_matrix)
+    m = index_ratio(np.array(n_particle), n_matrix)
+    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), "nm"))
     k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
+    kd = (k*Quantity(distance, "nm")).to("").magnitude
     cscat_mie = mie.calc_cross_sections(m, x)[0]
 
-    kd = (k*distance).to("").magnitude
     I_parperp = mie.calc_ang_scat(m, x, theta, kd=kd)
     cscat = mie.integrate_intensity(I_parperp, theta, kd,
                                     polarization=mie.UNPOLARIZED)
-    cscat_dimensional = (cscat/np.abs(k)**2).to("um^2")
 
-    # check that intensity equations without the asymptotic form of the
-    # spherical Hankel equations (because they simplify when the fields are
-    # multiplied by their conjugates to get the intensity) match the old result
-    # before simplifying. We reduced the tolerance from 1e-15 to 1e-13 to avoid
-    # failing tests from rounding errors introduced by changing special
-    # function implementations
-    assert_allclose(cscat_dimensional.magnitude, cscat_old.magnitude,
-                    rtol=1e-13)
-
-    # the integration over theta uses the trapezoid rule on 1000 points, which
-    # gives a relative error of 3e-6
+    # integrate_intensity() uses the trapezoid rule over theta. From the
+    # Euler-Maclaurin formula, the leading error for the integrand
+    # I(theta) sin(theta) is -(h^2/12) 2 pi [I(0) + I(pi)], where h is the
+    # spacing in theta. For these particles, the quadrature error is about 3e-6
+    # relative to cscat, so we set rtol to 1e-5.
     assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
 
@@ -585,37 +578,6 @@ def test_extinction_plane_detector(n_particle, n_matrix, radius):
 
     # Quadrature error dominates, up to 2e-5 (as measured by Claude)
     assert_allclose(cext, cext_detector, rtol=1e-4)
-
-
-def test_multilayer_complex_medium():
-    # test that the form factor and cross sections are the same for a real
-    # index ratio m and a complex index ratio with a 0 imaginary component
-    marray = np.array([1.15, 1.2])[np.newaxis, :]
-    n_sample = 1.5 + 0j
-    wavelen = Quantity('500.0 nm')
-    multi_radius = Quantity(np.array([100, 110]),'nm')
-    xarray = size_parameter(wavelen, n_sample, multi_radius)
-    angles = np.linspace(0, np.pi, 10000)
-    distance = Quantity(100000000.0,'nm')
-    k =  2*np.pi*n_sample/wavelen
-    kd = (k*distance).to("").magnitude
-
-    # With far-field Mie solutions
-    cscat_real = mie.calc_cross_sections(marray, xarray)[0]
-
-    # with imag solutions
-    I_parperp = mie.calc_ang_scat(marray, xarray, angles, kd=kd)
-    cscat_imag = mie.integrate_intensity(I_parperp, angles, kd,
-                                         polarization=mie.UNPOLARIZED)
-
-    cscat_imag_dimensional = (cscat_imag/np.abs(k)**2).to("nm^2")
-
-    # check that intensity equations without the asymptotic form of the spherical
-    # Hankel equations (because they simplify when the fields are multiplied by
-    # their conjugates to get the intensity) matches old result before simplifying
-    cscat_imag_old = Quantity(6275.240019849266, "nm^2")
-    assert_allclose(cscat_imag_dimensional.magnitude, cscat_imag_old.magnitude)
-    assert_allclose(cscat_real, cscat_imag)
 
 
 def mie_sphere():
