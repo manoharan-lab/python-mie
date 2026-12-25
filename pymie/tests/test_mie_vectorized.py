@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2025-2026, Vinothan N. Manoharan
 #
 # This file is part of the python-mie python package.
 #
@@ -18,6 +18,8 @@
 Tests vectorization behavior of the mie module
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 
 from .. import Quantity, index_ratio, size_parameter, np, mie

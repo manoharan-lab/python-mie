@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2016-2026, Vinothan N. Manoharan, Victoria Hwang, Annie Stephenson
 #
 # This file is part of the python-mie python package.
 #
@@ -18,6 +18,10 @@
 Tests for the mie module
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
+.. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
+.. moduleauthor:: Annie Stephenson <stephenson@g.harvard.edu>
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 
 from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs

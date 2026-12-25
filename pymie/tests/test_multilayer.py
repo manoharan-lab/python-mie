@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2017-2026, Vinothan N. Manoharan, Victoria Hwang
 #
 # This file is part of the python-mie python package.
 #
@@ -15,10 +15,12 @@
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <http://www.gnu.org/licenses/>.
 """
-Tests for the multilayer_sphere_lib module
+Tests for multilayer spheres in the mie module
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 .. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 from .. import Quantity, size_parameter, np, mie
 from numpy.testing import assert_allclose, assert_equal
@@ -114,6 +116,8 @@ class TestMultilayerDroplets():
     containing an absorbing material (m = 2+1j) with an overall volume fraction
     of 0.1, as defined by Mackowski, Altenkirch, Menguc [Appl. Opt. 29, 1551
     (1990)].
+
+    Adapted from a test in HoloPy written by Jerome Fung.
 
     """
     # size parameter corresponding to outer radius
