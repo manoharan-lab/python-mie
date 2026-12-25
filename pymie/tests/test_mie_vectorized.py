@@ -209,11 +209,14 @@ class TestVectorizedSpecialFuncs():
         assert_equal(lentz_vec, lentz)
 
         # check result against Lentz (1976) equation 9, which gives the ratio
-        # of Bessel functions of order nu = 9.5 at x = 1.  Converting nu to n
-        # gives n = 9, and then noting that A_n = -n/z + ratio of Bessel
-        # functions, we add n/z to the result:
+        # of Bessel functions of order nu = 9.5 at x = 1:
         expected_ratio = 18.95228198
-        assert_allclose(mie_specfuncs.lentz_dn1(1.0, 9) + 9, expected_ratio)
+        # Converting nu to n gives n = 9, and then noting that
+        # A_n = -n/z + ratio of Bessel functions, we add n/z to the result.
+        # Lentz gives the ratio to 8 decimal places, so the rounding error is
+        # at most 5e-9
+        assert_allclose(mie_specfuncs.lentz_dn1(1.0, 9) + 9, expected_ratio,
+                        rtol=0, atol=5e-9)
 
     def test_dn_1_down(self, num_wavelen, num_layer):
         """Tests that down-recurrence for logarithmic derivatives can be
