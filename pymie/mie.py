@@ -178,9 +178,9 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
 
     Parameters
     ----------
-    m : complex or float, array-like
+    m : ndarray, shape (..., num_layers)
         complex particle relative refractive index, n_part/n_med
-    x : complex or float, array-like
+    x : ndarray, shape (..., num_layers)
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles. Must be specified in radians
@@ -528,7 +528,7 @@ def calc_efficiencies(m, x):
 
     # efficiency = dimensionless cross section / dimensionless geometric
     # cross section (pi x^2), using the size parameter of the outer layer
-    geometric = np.pi * np.abs(np.max(x, axis=-1))**2
+    geometric = np.pi * np.abs(x[..., -1])**2
     return cscat/geometric, cext/geometric, cback/geometric
 
 
@@ -571,17 +571,17 @@ def calc_integrated_cross_section(m, x, thetas):
 
     Parameters
     ----------
-    m : array-like
+    m : ndarray, shape (..., num_layers)
         complex relative refractive index
-    x : array-like
+    x : ndarray, shape (..., num_layers)
         size parameter
-    thetas : array-like
-        polar angles over which to integrate the scattering.  Must be specifed
+    thetas : array-like, shape ([angle_leading_dims], num_thetas)
+        polar angles over which to integrate the scattering.  Must be specified
         in radians
 
     Returns
     -------
-    cross_section : ndarray
+    cross_section : ndarray, shape (...)
         Dimensionless integrated cross-section.  Multiply by 1/k^2 (where k is
         the wavevector *in media*) to get the dimensional cross-section.
 
