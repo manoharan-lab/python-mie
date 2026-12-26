@@ -819,10 +819,8 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     downward recurrence for D_n, so we take it before the subtraction that
     gives D_n). The cost is one extra order of each of D_n, psi, and xi.
 
-    For a multilayer sphere, we calculate G_n from H_n^b by subtraction, so the
-    cancellation remains: at small x, b_n and the asymmetry parameter are less
-    precise than for a homogeneous sphere, though the cross sections are not
-    affected.
+    For a multilayer sphere, we calculate G_n from H_n^b by subtraction, so
+    this rearrangement does not remove the cancellation.
 
     References
     ----------
@@ -1114,12 +1112,19 @@ def _W0(radius, n_medium):
 
 
 def _nstop(x):
-    # Takes size parameter, outputs order to compute.  Previously used
-    # criterion from Wiscombe, Applied Optics 19, 1505 (1980):
-    #return (np.round(np.absolute(x+4.05*x**(1./3.)+2))).astype('int')
-    # now modified to use:
-    # Criterion for calculating near-field properties with exact Mie solutions
-    # (J. R. Allardice and E. C. Le Ru, Applied Optics, Vol. 53, No. 31 (2014).
+    """Takes size parameter, outputs order to compute.
+
+    We use the criterion of Allardice and Le Ru (Applied Optics 53, No. 31
+    (2014)). Although it was developed for near fields, it also gives more
+    accurate far-field quantities than Wiscombe's criterion (Applied Optics 19,
+    1505 (1980)), x + 4.05 x^(1/3) + 2, which leaves relative truncation errors
+    of up to about 1e-8 in Q_ext (with respect to our arbitrary-precision
+    reference implementation). The extra cost of the Allardice/Le Ru criterion
+    is small: at x = 1000 it adds about 7% more orders, and at small x, where
+    it roughly doubles the number of orders, there are few orders to begin
+    with.
+
+    """
     return (np.round(np.absolute(x+11*x**(1./3.)+1))).squeeze().astype('int')
 
 

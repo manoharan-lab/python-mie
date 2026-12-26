@@ -217,8 +217,9 @@ def particle_values(m, x, output=True):
             S = [mie_reference.amplitude_scattering_matrix(
                     a, b, mpmath.mpmathify(theta)) for theta in THETAS]
     # store the inputs with repr() so that they convert back to the same
-    # numbers when loaded again, and store nstop so that tests can load it;
-    # then the tests stay valid even if pymie's stopping criterion changes
+    # numbers when loaded again, and store nstop so that tests can load it.
+    # Because the efficiencies are summed only to this nstop, they include the
+    # same truncation error as pymie's
     values = {"m": [repr(m_layer) for m_layer in m],
               "x": [repr(x_layer) for x_layer in x],
               "nstop": nstop,
