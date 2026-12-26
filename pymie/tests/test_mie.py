@@ -281,6 +281,8 @@ FUNCTIONS_OF_M_AND_X = {
     "amplitude_scattering_matrix":
         lambda m, x: mie.amplitude_scattering_matrix(m, x, np.array([0.0])),
     "calc_ang_scat": lambda m, x: mie.calc_ang_scat(m, x, np.array([0.0])),
+    "calc_ang_scat_RG":
+        lambda m, x: mie.calc_ang_scat_RG(m, x, np.array([0.0])),
     "calc_integrated_cross_section":
         lambda m, x: mie.calc_integrated_cross_section(m, x, np.array([0.0]))}
 
@@ -326,8 +328,11 @@ def test_m_and_x_with_different_numbers_of_layers_rejected(func, m, x):
     lambda theta: mie.amplitude_scattering_matrix(np.array([[1.5]]),
                                                   np.array([[10.0]]), theta),
     lambda theta: mie.calc_ang_scat(np.array([[1.5]]), np.array([[10.0]]),
-                                    theta)],
-    ids=["_pis_and_taus", "amplitude_scattering_matrix", "calc_ang_scat"])
+                                    theta),
+    lambda theta: mie.calc_ang_scat_RG(np.array([[1.05]]),
+                                       np.array([[10.0]]), theta)],
+    ids=["_pis_and_taus", "amplitude_scattering_matrix", "calc_ang_scat",
+         "calc_ang_scat_RG"])
 def test_scalar_theta_rejected(func):
     """Tests that a scalar theta raises ValueError. The notes on array
     dimensions in the mie.py docstring specify that theta must have an angle
@@ -338,6 +343,24 @@ def test_scalar_theta_rejected(func):
     """
     with pytest.raises(ValueError):
         func(np.pi/4)
+
+
+@pytest.mark.parametrize("func", [
+    lambda phis: mie.calc_ang_scat(np.array([[1.5]]), np.array([[10.0]]),
+                                   np.array([0.5]), phis=phis),
+    lambda phis: mie.integrate_intensity(np.ones((1, 1, 2, 2)),
+                                         np.array([0.5]), phis=phis,
+                                         polarization=mie.X_POLARIZED)],
+    ids=["calc_ang_scat", "integrate_intensity"])
+def test_scalar_phis_rejected(func):
+    """Tests that a scalar phis raises ValueError. The convention in the
+    docstring of mie.py specifies that phis must have an angle axis. Unlike
+    thetas, phis do not pass through a single function, so they are checked in
+    each function that takes them.
+
+    """
+    with pytest.raises(ValueError):
+        func(0.5)
 
 
 def test_differential_cross_section():

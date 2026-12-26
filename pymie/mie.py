@@ -304,7 +304,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # Weight the two channels by the fraction of the incident intensity that is
     # polarized parallel and perpendicular at each phi (see Notes).  Without
     # phis, the scattering plane is the x-z plane.
-    phi = np.zeros(()) if phis is None else np.asarray(phis)
+    phi = np.zeros(()) if phis is None else _check_angles(phis, "phis")
     if _is_unpolarized(polarization):
         # include axis for polarization (size 2); for unpolarized light, we
         # have half the intensity in each channel (see Notes)
@@ -335,11 +335,11 @@ def calc_ang_scat_RG(m, x, angles):
 
     Parameters
     ----------
-    m : complex or float, array-like
+    m : ndarray, shape (..., num_layers)
         complex particle relative refractive index, n_part/n_med
-    x : complex or float, array-like
+    x : ndarray, shape (..., num_layers)
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
-    angles : array-like
+    angles : array-like, shape ([angle_leading_dims], num_angles)
         array of angles. Must be specified in radians
 
     Returns
@@ -352,6 +352,11 @@ def calc_ang_scat_RG(m, x, angles):
         scattered intensity, or differential scattering cross-sections * k^2.
 
     """
+    # because this function does not go through _scatcoeffs() or
+    # _pis_and_taus(), we check the shapes of the inputs here
+    _check_m_and_x(m, x)
+    angles = _check_angles(angles, "angles")
+
     prefactor = -1j * (2./3.) * x**3 * np.absolute(m - 1)
     S1, S2 = _amplitude_scattering_matrix_RG(prefactor, x, angles)
     # for unpolarized light, half the incident intensity is polarized parallel
@@ -729,10 +734,7 @@ def _pis_and_taus(nstop, thetas):
     # nstop may be passed as an array; use its largest value, as an integer
     nstop = int(np.max(nstop))
 
-    thetas = np.asarray(thetas)
-    if thetas.ndim == 0:
-        raise ValueError("thetas must have an angle axis; see the notes on "
-                         "array dimensions in the docstring of mie.py")
+    thetas = _check_angles(thetas, "thetas")
     mu = np.cos(thetas)
 
     # put the order axis first, so that pis[n] (all angles for one order) is
@@ -793,14 +795,7 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     multilayered sphere," Applied Optics 42(9), 1710-1720 (2003).
 
     """
-    if np.ndim(m) < 2 or np.ndim(x) < 2:
-        raise ValueError("m and x must have at least 2 dimensions; see the "
-                         "notes on array dimensions in the docstring of "
-                         "mie.py")
-
-    if np.shape(m)[-1] != np.shape(x)[-1]:
-        raise ValueError("length of the last axis (which represents number "
-                         "of layers) must be the same for m and x")
+    _check_m_and_x(m, x)
 
     # calculate nstop based on largest radius
     if nstop is None:
@@ -1400,7 +1395,7 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     intensity = np.sum(dscat, axis=-1)
 
     if phis is not None:
-        phis = np.asarray(phis)
+        phis = _check_angles(phis, "phis")
         if dscat.shape[-3:-1] != (num_thetas, phis.shape[-1]):
             raise ValueError("If phis are given, dscat must have shape "
                              "(..., num_thetas, num_phis, 2)")
@@ -1470,6 +1465,33 @@ def amplitude_scattering_matrix(m, x, thetas):
     coeffs = _scatcoeffs(m, x, nstop)
 
     return _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
+
+
+def _check_m_and_x(m, x):
+    """Raises ValueError if m and x do not follow the conventions on array
+    dimensions in the docstring of mie.py: they must have at least 2 dimensions
+    and the same number of layers.
+
+    """
+    if np.ndim(m) < 2 or np.ndim(x) < 2:
+        raise ValueError("m and x must have at least 2 dimensions; see the "
+                         "docstring of mie.py")
+    if np.shape(m)[-1] != np.shape(x)[-1]:
+        raise ValueError("length of the last axis (which represents number "
+                         "of layers) must be the same for m and x")
+
+
+def _check_angles(angles, name):
+    """Returns `angles` (thetas or phis, according to name) as an array, and
+    raises ValueError if it has no angle axis, as required by the conventions
+    on array dimensions in the docstring of mie.py.
+
+    """
+    angles = np.asarray(angles)
+    if angles.ndim == 0:
+        raise ValueError(f"{name} must have an angle axis; see the docstring "
+                         "of mie.py")
+    return angles
 
 
 def _check_polarization(polarization):
