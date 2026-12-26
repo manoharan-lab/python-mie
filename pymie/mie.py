@@ -44,27 +44,36 @@ Some notes on array dimensions and broadcasting:
         m: (..., num_layers)
         x: (..., num_layers)
     where num_layers is the number of layers of a multilayer particle, and
-    "..." means at least one other dimension (wavelength). If specified with
-    shape (1, 1), the calculation will be done at a single, scalar value of m
-    and of x.  This situation would correspond to a single wavelength and a
-    single, non-layered sphere.
+    "..." means at least one other dimension (wavelength). Note that num_layers
+    must be the same for both m and x. If specified with shape (1, 1), the
+    calculation will be done at a single, scalar value of m and of x. This
+    situation would correspond to a single wavelength and a single, non-layered
+    sphere.
 
 -   Angles (thetas and phis) must be specified with shape
         thetas: ([angle_leading_dims], num_thetas)
         phis:   ([angle_leading_dims], num_phis)
-    where [angle_leading_dims] is a subset of the leading dimensions of m/x.
+    where [angle_leading_dims] are the trailing dimensions of "...", that is,
+    the dimensions of m and x that come last before the layer axis. Angles that
+    do not depend on one of these dimensions have an axis of length 1 in its
+    place.
 
 -   For example, if m has shape
         m:      (num_volume_fractions, num_wavelengths, num_layers),
     then thetas can have shape
         thetas: (num_thetas) or
         thetas: (num_wavelengths, num_thetas) or
-        thetas: (num_volume_fractions, num_wavelengths, num_thetas).
-    The same is true of phi, but with num_phis instead of num_thetas.
-    Therefore, the angles can be a function of wavelength, for example.  As
-    long as angle_leading_dims are specified in the same order as in "...",
-    thetas and phis will broadcast correctly, once the dimensions of other
-    quantities have been expanded (see below)
+        thetas: (num_volume_fractions, num_wavelengths, num_thetas) or
+        thetas: (num_volume_fractions, 1, num_thetas),
+    where the last shape is for angles that depend on volume fraction but not
+    on wavelength. The shape (num_volume_fractions, num_thetas) would be
+    incorrect because the array would broadcast against the wavelength
+    dimension. The same rules hold for phi, but with num_phis instead of
+    num_thetas.
+
+-   The distance kd (wavevector in the medium times distance from the center
+    of the particle), where used, must be a scalar or have shape (...), the
+    leading dimensions of m and x without the layer axis.
 
 -   Intermediate calculations: quantities to be used in calculations with
     angles have their dimensions expanded to include theta (and phis).  For
@@ -175,7 +184,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles. Must be specified in radians
-    kd : float (default None)
+    kd : float or array-like, shape (...) (default None)
         k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
         distance away from the center of the particle. If specified, the
         intensity is multiplied by the attenuation factor exp(-2 Im(kd)) [2]_,
@@ -1353,14 +1362,16 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
         the scattered intensity.
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles
-    kd : array-like, shape (...)
+    kd : float or array-like, shape (...) (default None)
         wavevector in medium times distance (from the center of the particle)
         at which to integrate intensity
     polarization : UNPOLARIZED or 2-tuple (required keyword argument)
         polarization state of the incident light for which dscat was
         calculated: either UNPOLARIZED or a Jones vector (E_x, E_y)
     phis : None or ndarray, shape ([angle_leading_dims], num_phis)
-        azimuthal angles
+        azimuthal angles. The integral over phi covers only the range of
+        phis, so to integrate over all azimuthal angles, phis should run from
+        0 to 2*pi inclusive.
     phi_min : float
         minimum azimuthal angle, default set to 0. Used only if phis is None
     phi_max : float
