@@ -135,6 +135,54 @@ def test_parameter_shapes():
     x = size_parameter(wavelen, n_matrix, radius)
     assert x.shape == (num_wavelen, 1)
 
+    # make sure we don't discard leading axes
+    assert index_ratio(np.ones((3, 2)), np.ones((4, 3, 1))).shape == (4, 3, 2)
+
+
+@pytest.mark.parametrize("func", [
+    lambda n_matrix: index_ratio(np.full((3, 1), 1.5), n_matrix),
+    lambda n_matrix: size_parameter(Quantity(np.linspace(400, 600, 3), 'nm'),
+                                    n_matrix, Quantity(100, 'nm'))],
+    ids=["index_ratio", "size_parameter"])
+@pytest.mark.parametrize("n_matrix", [np.array([1.33, 1.34, 1.35]),
+                                      np.array([[1.33, 1.34, 1.35]]),
+                                      np.full((4, 1), 1.33)],
+                         ids=["1D", "varies over layers",
+                              "wrong number of wavelengths"])
+def test_n_matrix_shape_rejected(func, n_matrix):
+    """Tests that index_ratio() and size_parameter() raise ValueError for a
+    matrix index that varies over the layer axis (including a 1D array, which
+    would otherwise be treated as varying over layers or broadcast against the
+    wavelengths), or that has a different number of wavelengths from the
+    other inputs. A wavelength-dependent matrix index must have shape
+    (..., num_wavelengths, 1).
+
+    """
+    with pytest.raises(ValueError):
+        func(n_matrix)
+
+
+def test_size_parameter_radius_leading_axes():
+    """Tests that leading axes of radius, as for a range of particle sizes,
+    are kept in front of the wavelength axis, and that the size parameter is
+    2 pi n_matrix r / wavelen at each size and wavelength.
+
+    """
+    wavelen = Quantity(np.array([400.0, 500.0, 600.0]), 'nm')
+    n_matrix = 1.33
+    # four homogeneous spheres of different sizes
+    radius = Quantity(np.array([[100.0], [150.0], [200.0], [250.0]]), 'nm')
+    x = size_parameter(wavelen, n_matrix, radius)
+    assert x.shape == (4, 3, 1)
+    expected = (2*np.pi*n_matrix * radius.magnitude[:, np.newaxis, :]
+                / wavelen.magnitude[:, np.newaxis])
+    # the two calculations differ only in the order of a few operations
+    assert_allclose(x, expected, rtol=1e-14)
+
+    # four layered spheres with two layers each
+    radius = Quantity(np.array([[100.0, 110.0]]*4), 'nm')
+    assert size_parameter(wavelen, n_matrix, radius).shape == (4, 3, 2)
+
 
 # all functions in this class are tested for various combinations of
 # wavelengths and layers

@@ -80,13 +80,13 @@ def test_cross_sections_match_efficiencies(m, x):
     The nondimensional backscattering cross-section k^2 c_back = |S_1(pi)|^2.
 
     """
-    m = np.array(m)
-    x = np.array(x)
+    m = np.array([m])
+    x = np.array([x])
     # cross-sections returned are nondimensional (k_medium^2 * c)
     cscat, cext, cabs, cback, g = mie.calc_cross_sections(m, x)
     qscat, qext, qback = mie.calc_efficiencies(m, x)
     # nondimensional geometric cross section to convert Q to k^2 c
-    geometric = np.pi * x[-1]**2
+    geometric = np.pi * x[..., -1]**2
 
     assert_allclose(cscat, qscat * geometric, rtol=1e-14)
     assert_allclose(cext, qext * geometric, rtol=1e-14)
@@ -111,15 +111,15 @@ def test_optical_theorem(m, x):
     optical theorem (B&H eq. 4.76 after substituting Q_ext = C_ext/(pi a^2))
 
     """
-    m = np.array(m)
-    x = np.array(x)
+    m = np.array([m])
+    x = np.array([x])
     _, qext, _ = mie.calc_efficiencies(m, x)
     S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
     # S1(0) = S2(0) because pi_n = tau_n = n(n+1)/2 in the forward direction
     # (theta = 0, or mu = cos(theta) = 1; see B&H p. 112).
     assert_allclose(S1[..., 0], S2[..., 0], rtol=1e-12)
 
-    qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
+    qext_optical_theorem = 4 / x[..., -1]**2 * S1[..., 0].real
     # both are sums over the same coefficients, so only roundoff errors
     assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
 
@@ -249,9 +249,10 @@ def test_incident_power_factor():
 
 
 @pytest.mark.parametrize("thetas", [
+    np.array([np.pi/4]),
     np.array([0, np.pi/4, np.pi/2, np.pi]),
     np.array([[0, np.pi/6, np.pi/4], [np.pi/2, 2*np.pi/3, np.pi]])],
-    ids=["1d", "2d"])
+    ids=["single angle", "1d", "2d"])
 def test_pis_and_taus_vectorized(thetas):
     """Tests that _pis_and_taus() returns arrays with shape
     thetas.shape + (nstop,), and that the values at each angle are identical
@@ -271,21 +272,114 @@ def test_pis_and_taus_vectorized(thetas):
         assert_equal(taus[index], taus_i[0])
 
 
-@pytest.mark.xfail(strict=True,
-                   reason="scalar theta gives a spurious leading axis")
-def test_pis_and_taus_scalar_shape():
-    """Tests that _pis_and_taus() returns arrays with shape (nstop,) for a
-    scalar angle. In general the shape should be [shape of thetas] + (nstop,).
-    Because a scalar thetas has shape equal to the empty tuple (), tuple
-    arithmetic gives shape (nstop,), with no other axes. We check that the
-    shape is not (1, nstop) because a spurious axis of length 1 broadcasts
-    silently and can lead to bugs.
+# public functions of m and x, for testing that they reject inputs that don't
+# follow the notes on array dimensions in the docstring of mie.py
+FUNCTIONS_OF_M_AND_X = {
+    "calc_cross_sections": mie.calc_cross_sections,
+    "calc_efficiencies": mie.calc_efficiencies,
+    "calc_g": mie.calc_g,
+    "amplitude_scattering_matrix":
+        lambda m, x: mie.amplitude_scattering_matrix(m, x, np.array([0.0])),
+    "calc_ang_scat": lambda m, x: mie.calc_ang_scat(m, x, np.array([0.0])),
+    "calc_ang_scat_RG":
+        lambda m, x: mie.calc_ang_scat_RG(m, x, np.array([0.0])),
+    "calc_integrated_cross_section":
+        lambda m, x: mie.calc_integrated_cross_section(m, x, np.array([0.0]))}
+
+
+@pytest.mark.parametrize("m, x", [
+    (1.5, 10.0),
+    (np.array([1.5]), np.array([10.0])),
+    (np.array([1.5, 1.2]), np.array([5.0, 10.0]))],
+    ids=["scalar", "homogeneous, layer axis only", "layered, layer axis only"])
+@pytest.mark.parametrize("func", FUNCTIONS_OF_M_AND_X.values(),
+                         ids=FUNCTIONS_OF_M_AND_X.keys())
+def test_m_and_x_with_fewer_than_2_dims_rejected(func, m, x):
+    """Tests that scalar m and x, or m and x with only a layer axis, raise
+    ValueError. The notes on array dimensions in the docstring of mie.py
+    specify that m and x must have at least 2 dimensions; with fewer, the
+    results would not have the expected shape. _scatcoeffs() checks the shape,
+    and the public functions of m and x call it.
 
     """
-    nstop = 10
-    pis, taus = mie._pis_and_taus(nstop, np.pi/4)
-    assert pis.shape == (nstop,)
-    assert taus.shape == (nstop,)
+    with pytest.raises(ValueError):
+        func(m, x)
+
+
+@pytest.mark.parametrize("m, x", [
+    (np.array([[1.5]]), np.array([[5.0, 7.5, 10.0]])),
+    (np.array([[1.5, 1.2]]), np.array([[5.0, 7.5, 10.0]]))],
+    ids=["homogeneous m", "layered m"])
+@pytest.mark.parametrize("func", FUNCTIONS_OF_M_AND_X.values(),
+                         ids=FUNCTIONS_OF_M_AND_X.keys())
+def test_m_and_x_with_different_numbers_of_layers_rejected(func, m, x):
+    """Tests that m and x with different numbers of layers (lengths of the
+    last axis) raise ValueError. This can happen if sizes for a range of
+    particles are put along the layer axis instead of a leading axis; for a
+    homogeneous m, the result would otherwise be silently wrong.
+
+    """
+    with pytest.raises(ValueError):
+        func(m, x)
+
+
+@pytest.mark.parametrize("func", [
+    lambda theta: mie._pis_and_taus(10, theta),
+    lambda theta: mie.amplitude_scattering_matrix(np.array([[1.5]]),
+                                                  np.array([[10.0]]), theta),
+    lambda theta: mie.calc_ang_scat(np.array([[1.5]]), np.array([[10.0]]),
+                                    theta),
+    lambda theta: mie.calc_ang_scat_RG(np.array([[1.05]]),
+                                       np.array([[10.0]]), theta)],
+    ids=["_pis_and_taus", "amplitude_scattering_matrix", "calc_ang_scat",
+         "calc_ang_scat_RG"])
+def test_scalar_theta_rejected(func):
+    """Tests that a scalar theta raises ValueError. The notes on array
+    dimensions in the mie.py docstring specify that theta must have an angle
+    axis; without one, the results would not have the expected shape.
+    _pis_and_taus() checks the shape, and the public functions of the
+    scattering angle call it.
+
+    """
+    with pytest.raises(ValueError):
+        func(np.pi/4)
+
+
+@pytest.mark.parametrize("func", [
+    lambda phis: mie.calc_ang_scat(np.array([[1.5]]), np.array([[10.0]]),
+                                   np.array([0.5]), phis=phis),
+    lambda phis: mie.integrate_intensity(np.ones((1, 1, 2, 2)),
+                                         np.array([0.5]), phis=phis,
+                                         polarization=mie.X_POLARIZED)],
+    ids=["calc_ang_scat", "integrate_intensity"])
+def test_scalar_phis_rejected(func):
+    """Tests that a scalar phis raises ValueError. The convention in the
+    docstring of mie.py specifies that phis must have an angle axis. Unlike
+    thetas, phis do not pass through a single function, so they are checked in
+    each function that takes them.
+
+    """
+    with pytest.raises(ValueError):
+        func(0.5)
+
+
+@pytest.mark.parametrize("func", [
+    lambda kd: mie.calc_ang_scat(np.full((3, 1), 1.5), np.full((3, 1), 10.0),
+                                 np.array([0.5]), kd=kd),
+    lambda kd: mie.integrate_intensity(np.ones((3, 2, 2)),
+                                       np.array([0.5, 1.0]), kd=kd,
+                                       polarization=mie.UNPOLARIZED)],
+    ids=["calc_ang_scat", "integrate_intensity"])
+def test_kd_with_trailing_axis_rejected(func):
+    """Tests that kd with more dimensions than the leading dimensions of m and
+    x (or of dscat) raises ValueError. The conventions in the docstring of
+    mie.py specify that kd is a scalar or has shape (...); a kd with a trailing
+    axis, as from x[..., -1:], would otherwise broadcast against the angle axis
+    and silently give the wrong shape.
+
+    """
+    with pytest.raises(ValueError):
+        func(np.full((3, 1), 30.0))
 
 
 def test_differential_cross_section():
@@ -493,10 +587,10 @@ def test_extinction_quasistatic_absorbing_medium(n_particle):
 
     """
     n_matrix = 1.33 + 0.133j
-    m = np.array([n_particle/n_matrix])
-    x = np.array([0.003*n_matrix/n_matrix.real])
+    m = n_particle/n_matrix
+    x = 0.003 * n_matrix/n_matrix.real
     beta = (m**2 - 1)/(m**2 + 2)
-    cext = mie.calc_cross_sections(m, x)[1]
+    cext = mie.calc_cross_sections(np.array([[m]]), np.array([[x]]))[1]
     cext_quasistatic = 4*np.pi*np.abs(x)**2*np.imag(x*beta)
     # The leading correction to the dipole term is of relative order x^2,
     # with a coefficient of order 1 that depends on m, so we expect a
@@ -934,10 +1028,10 @@ def test_wiscombe(m_w, x, qext_w, qsca_w, g_w, S1_0_w, S1_180_w):
 
     """
     # convert to pymie's convention
-    m = np.array([np.conj(m_w)])
+    m = np.array([[np.conj(m_w)]])
     S1_0 = np.conj(S1_0_w)
     S1_180 = np.conj(S1_180_w)
-    x = np.array([x])
+    x = np.array([[x]])
 
     qsca, qext, _ = mie.calc_efficiencies(m, x)
     g = mie.calc_g(m, x)

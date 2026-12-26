@@ -44,27 +44,36 @@ Some notes on array dimensions and broadcasting:
         m: (..., num_layers)
         x: (..., num_layers)
     where num_layers is the number of layers of a multilayer particle, and
-    "..." means at least one other dimension (wavelength). If specified with
-    shape (1, 1), the calculation will be done at a single, scalar value of m
-    and of x.  This situation would correspond to a single wavelength and a
-    single, non-layered sphere.
+    "..." means at least one other dimension (wavelength). Note that num_layers
+    must be the same for both m and x. If specified with shape (1, 1), the
+    calculation will be done at a single, scalar value of m and of x. This
+    situation would correspond to a single wavelength and a single, non-layered
+    sphere.
 
 -   Angles (thetas and phis) must be specified with shape
         thetas: ([angle_leading_dims], num_thetas)
         phis:   ([angle_leading_dims], num_phis)
-    where [angle_leading_dims] is a subset of the leading dimensions of m/x.
+    where [angle_leading_dims] are the trailing dimensions of "...", that is,
+    the dimensions of m and x that come last before the layer axis. Angles that
+    do not depend on one of these dimensions have an axis of length 1 in its
+    place.
 
 -   For example, if m has shape
         m:      (num_volume_fractions, num_wavelengths, num_layers),
     then thetas can have shape
         thetas: (num_thetas) or
         thetas: (num_wavelengths, num_thetas) or
-        thetas: (num_volume_fractions, num_wavelengths, num_thetas).
-    The same is true of phi, but with num_phis instead of num_thetas.
-    Therefore, the angles can be a function of wavelength, for example.  As
-    long as angle_leading_dims are specified in the same order as in "...",
-    thetas and phis will broadcast correctly, once the dimensions of other
-    quantities have been expanded (see below)
+        thetas: (num_volume_fractions, num_wavelengths, num_thetas) or
+        thetas: (num_volume_fractions, 1, num_thetas),
+    where the last shape is for angles that depend on volume fraction but not
+    on wavelength. The shape (num_volume_fractions, num_thetas) would be
+    incorrect because the array would broadcast against the wavelength
+    dimension. The same rules hold for phi, but with num_phis instead of
+    num_thetas.
+
+-   The distance kd (wavevector in the medium times distance from the center
+    of the particle), where used, must be a scalar or have shape (...), the
+    leading dimensions of m and x without the layer axis.
 
 -   Intermediate calculations: quantities to be used in calculations with
     angles have their dimensions expanded to include theta (and phis).  For
@@ -169,13 +178,13 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
 
     Parameters
     ----------
-    m : complex or float, array-like
+    m : ndarray, shape (..., num_layers)
         complex particle relative refractive index, n_part/n_med
-    x : complex or float, array-like
+    x : ndarray, shape (..., num_layers)
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles. Must be specified in radians
-    kd : float (default None)
+    kd : float or array-like, shape (...) (default None)
         k * distance, where k = 2*np.pi*n_matrix/wavelen, and distance is the
         distance away from the center of the particle. If specified, the
         intensity is multiplied by the attenuation factor exp(-2 Im(kd)) [2]_,
@@ -262,7 +271,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     """
     _check_polarization(polarization)
 
-    nstop = _nstop(x.max())
+    nstop = _nstop(np.max(x))
     coeffs = _scatcoeffs(m, x, nstop)
     n = np.arange(nstop) + 1
     prefactor = (2*n + 1.) / (n*(n + 1.))
@@ -283,8 +292,14 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # which is the factor usually used to get the final intensity in a
     # non-absorbing medium (p. 113 of Bohren and Huffman).
     if kd is not None:
+        # kd must not have more dimensions than the leading dimensions of x;
+        # a trailing axis would broadcast against the theta axis
+        if np.ndim(kd) > np.ndim(x) - 1:
+            raise ValueError("kd must be a scalar or have shape (...), the "
+                             "leading dimensions of m and x; see the "
+                             "docstring of mie.py")
         # add axes corresponding to theta and polarization
-        kd = np.atleast_1d(kd)[..., np.newaxis, np.newaxis]
+        kd = np.asarray(kd)[..., np.newaxis, np.newaxis]
         # The factor is normally e^(-2 Im(kd))/|kd|^2, but we simplify it to
         # e^(-2 Im(kd)) so that the resulting non-dimensional cross-sections
         # can be dimensionalized by multiplying by 1/|k|^2 (just as with
@@ -295,7 +310,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # Weight the two channels by the fraction of the incident intensity that is
     # polarized parallel and perpendicular at each phi (see Notes).  Without
     # phis, the scattering plane is the x-z plane.
-    phi = np.zeros(()) if phis is None else np.asarray(phis)
+    phi = np.zeros(()) if phis is None else _check_angles(phis, "phis")
     if _is_unpolarized(polarization):
         # include axis for polarization (size 2); for unpolarized light, we
         # have half the intensity in each channel (see Notes)
@@ -326,11 +341,11 @@ def calc_ang_scat_RG(m, x, angles):
 
     Parameters
     ----------
-    m : complex or float, array-like
+    m : ndarray, shape (..., num_layers)
         complex particle relative refractive index, n_part/n_med
-    x : complex or float, array-like
+    x : ndarray, shape (..., num_layers)
         size parameter, x = ka = 2*pi*n_med/lambda * a (sphere radius a)
-    angles : array-like
+    angles : array-like, shape ([angle_leading_dims], num_angles)
         array of angles. Must be specified in radians
 
     Returns
@@ -343,6 +358,11 @@ def calc_ang_scat_RG(m, x, angles):
         scattered intensity, or differential scattering cross-sections * k^2.
 
     """
+    # because this function does not go through _scatcoeffs() or
+    # _pis_and_taus(), we check the shapes of the inputs here
+    _check_m_and_x(m, x)
+    angles = _check_angles(angles, "angles")
+
     prefactor = -1j * (2./3.) * x**3 * np.absolute(m - 1)
     S1, S2 = _amplitude_scattering_matrix_RG(prefactor, x, angles)
     # for unpolarized light, half the incident intensity is polarized parallel
@@ -446,7 +466,7 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
 
     """
     if nstop is None:
-        nstop = _nstop(x.max())
+        nstop = _nstop(np.max(x))
     albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
 
     cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
@@ -508,7 +528,7 @@ def calc_efficiencies(m, x):
 
     # efficiency = dimensionless cross section / dimensionless geometric
     # cross section (pi x^2), using the size parameter of the outer layer
-    geometric = np.pi * np.abs(x.max(axis=-1))**2
+    geometric = np.pi * np.abs(x[..., -1])**2
     return cscat/geometric, cext/geometric, cback/geometric
 
 
@@ -551,17 +571,17 @@ def calc_integrated_cross_section(m, x, thetas):
 
     Parameters
     ----------
-    m : array-like
+    m : ndarray, shape (..., num_layers)
         complex relative refractive index
-    x : array-like
+    x : ndarray, shape (..., num_layers)
         size parameter
-    thetas : array-like
-        polar angles over which to integrate the scattering.  Must be specifed
+    thetas : array-like, shape ([angle_leading_dims], num_thetas)
+        polar angles over which to integrate the scattering.  Must be specified
         in radians
 
     Returns
     -------
-    cross_section : ndarray
+    cross_section : ndarray, shape (...)
         Dimensionless integrated cross-section.  Multiply by 1/k^2 (where k is
         the wavevector *in media*) to get the dimensional cross-section.
 
@@ -695,8 +715,9 @@ def _pis_and_taus(nstop, thetas):
     ----------
     nstop : int
         maximum order
-    thetas : ndarray or float
-        scattering angles, in radians
+    thetas : ndarray, shape ([angle_leading_dims], num_thetas)
+        scattering angles, in radians (see the notes on array dimensions
+        in the module docstring)
 
     Returns
     -------
@@ -719,8 +740,7 @@ def _pis_and_taus(nstop, thetas):
     # nstop may be passed as an array; use its largest value, as an integer
     nstop = int(np.max(nstop))
 
-    # make theta an array if it's not already
-    thetas = np.atleast_1d(thetas)
+    thetas = _check_angles(thetas, "thetas")
     mu = np.cos(thetas)
 
     # put the order axis first, so that pis[n] (all angles for one order) is
@@ -781,9 +801,11 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     multilayered sphere," Applied Optics 42(9), 1710-1720 (2003).
 
     """
+    _check_m_and_x(m, x)
+
     # calculate nstop based on largest radius
     if nstop is None:
-        nstop = _nstop(x.max())
+        nstop = _nstop(np.max(x))
 
     if m.shape[-1] == 1:
         # homogeneous sphere: H_n^a = H_n^b = D_n(mx)
@@ -1341,14 +1363,16 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
         the scattered intensity.
     thetas : array-like, shape ([angle_leading_dims], num_thetas)
         scattering angles
-    kd : array-like, shape (...)
+    kd : float or array-like, shape (...) (default None)
         wavevector in medium times distance (from the center of the particle)
         at which to integrate intensity
     polarization : UNPOLARIZED or 2-tuple (required keyword argument)
         polarization state of the incident light for which dscat was
         calculated: either UNPOLARIZED or a Jones vector (E_x, E_y)
     phis : None or ndarray, shape ([angle_leading_dims], num_phis)
-        azimuthal angles
+        azimuthal angles. The integral over phi covers only the range of
+        phis, so to integrate over all azimuthal angles, phis should run from
+        0 to 2*pi inclusive.
     phi_min : float
         minimum azimuthal angle, default set to 0. Used only if phis is None
     phi_max : float
@@ -1377,7 +1401,7 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     intensity = np.sum(dscat, axis=-1)
 
     if phis is not None:
-        phis = np.asarray(phis)
+        phis = _check_angles(phis, "phis")
         if dscat.shape[-3:-1] != (num_thetas, phis.shape[-1]):
             raise ValueError("If phis are given, dscat must have shape "
                              "(..., num_thetas, num_phis, 2)")
@@ -1403,7 +1427,13 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
     # 10, and _incident_power_factor())
     if kd is not None:
-        kd = np.atleast_1d(kd)
+        # kd must not have more dimensions than sigma; a trailing axis would
+        # broadcast against it
+        if np.ndim(kd) > np.ndim(sigma):
+            raise ValueError("kd must be a scalar or have shape (...), the "
+                             "leading dimensions of dscat; see the docstring "
+                             "of mie.py")
+        kd = np.asarray(kd)
         sigma = sigma / (2*_incident_power_factor(2*kd.imag))
 
     return sigma
@@ -1439,7 +1469,7 @@ def amplitude_scattering_matrix(m, x, thetas):
 
     """
     # calculate n-array
-    nstop = _nstop(x.max())
+    nstop = _nstop(np.max(x))
     n = np.arange(nstop)+1.
     prefactor = (2*n + 1) / (n*(n + 1))
 
@@ -1447,6 +1477,33 @@ def amplitude_scattering_matrix(m, x, thetas):
     coeffs = _scatcoeffs(m, x, nstop)
 
     return _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
+
+
+def _check_m_and_x(m, x):
+    """Raises ValueError if m and x do not follow the conventions on array
+    dimensions in the docstring of mie.py: they must have at least 2 dimensions
+    and the same number of layers.
+
+    """
+    if np.ndim(m) < 2 or np.ndim(x) < 2:
+        raise ValueError("m and x must have at least 2 dimensions; see the "
+                         "docstring of mie.py")
+    if np.shape(m)[-1] != np.shape(x)[-1]:
+        raise ValueError("length of the last axis (which represents number "
+                         "of layers) must be the same for m and x")
+
+
+def _check_angles(angles, name):
+    """Returns `angles` (thetas or phis, according to name) as an array, and
+    raises ValueError if it has no angle axis, as required by the conventions
+    on array dimensions in the docstring of mie.py.
+
+    """
+    angles = np.asarray(angles)
+    if angles.ndim == 0:
+        raise ValueError(f"{name} must have an angle axis; see the docstring "
+                         "of mie.py")
+    return angles
 
 
 def _check_polarization(polarization):

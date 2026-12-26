@@ -60,6 +60,22 @@ def q(wavelen, theta):
     """
     return 4*np.pi/wavelen * np.sin(theta/2.0)
 
+
+def _check_n_matrix(n_matrix):
+    """Raises ValueError if the refractive index of the matrix varies along the
+    last axis, which is the layer axis according to the convention specified in
+    the mie.py docstring. Because the matrix index can vary along leading axes,
+    such as wavelength, but not over layers, an array whose last axis is longer
+    than 1 (including a 1D array of indices at different wavelengths) would
+    give the wrong shape.
+
+    """
+    if np.ndim(n_matrix) > 0 and np.shape(n_matrix)[-1] != 1:
+        raise ValueError("the last axis of n_matrix, which is the layer "
+                         "axis, must have length 1; for an index that depends "
+                         "on wavelength, use shape (..., num_wavelengths, 1)")
+
+
 def index_ratio(n_particle, n_matrix):
     """
     Calculates the ratio of refractive indices (m in Mie theory)
@@ -67,27 +83,43 @@ def index_ratio(n_particle, n_matrix):
     Parameters
     ----------
     n_particle : array-like
-        refractive index of particle at particular wavelength(s)
-        can be complex
+        refractive index of particle, which can be complex. For an index that
+        does not depend on wavelength, provide a scalar or array of shape
+        (num_layers,); for an index that depends on wavelength, use shape
+        (num_wavelengths, num_layers). To broadcast over leading axes, include
+        a wavelength axis even if it has length 1: for example, shape
+        (num_samples, 1, num_layers) for a particle index that varies between
+        samples but not with wavelength.
     n_matrix : array-like
-        refractive index of matrix at a particular wavelength
+        refractive index of matrix. For an index that does not depend on
+        wavelength, provide a scalar; for an index that depends on wavelength,
+        use shape (num_wavelengths, 1). To broadcast over leading axes, include
+        a wavelength axis even if it has length 1: for example, shape
+        (num_samples, 1, 1) for a matrix index that varies between samples but
+        not with wavelength.
 
     Returns
     -------
-    ndarray or scalar (complex or float):
-        Return type depends on type of n_particle and n_matrix, and return
-        shape should be the same as n_particle
+    ndarray, shape (..., num_wavelengths, num_layers)
+        index ratio, with at least 2 dimensions as required by the functions
+        in mie.py (see the module docstring). Scalar inputs give shape (1, 1).
+
+    Raises
+    ------
+    ValueError
+        if n_matrix has a last axis longer than 1, or if the numbers of
+        wavelengths in n_particle and n_matrix differ and neither is 1
+
     """
-    # The following handles these cases:
-    # 1. if n_particle and n_matrix are scalars, return shape (1,1).
-    # 2. If n_particle is an array and n_matrix is not, it's probably a layered
-    # particle, so we return (1, n_particle.shape)
+    _check_n_matrix(n_matrix)
+
+    # The ratio broadcasts to shape (..., num_wavelengths, num_layers); numpy
+    # raises ValueError if the numbers of wavelengths differ and neither is 1.
+    # atleast_2d adds a wavelength axis of length 1 if neither input has one.
     m = np.atleast_2d(n_particle/n_matrix)
 
-    # function will not change shape for n_particle or n_matrix with two or
-    # more dimensions (they will broadcast normally)
-
     return m
+
 
 @ureg.check('[length]', None, '[length]')
 def size_parameter(wavelen, n_matrix, radius):
@@ -97,13 +129,19 @@ def size_parameter(wavelen, n_matrix, radius):
     Parameters
     ----------
     wavelen: structcol.Quantity [length], array-like
-        wavelength in vacuum
+        wavelength in vacuum. Should be specified as a scalar or an array of
+        shape (num_wavelengths,).
     n_matrix: array-like
-        refractive index of matrix at wavelength=wavelen.  If specified as 1D
-        array, shape is [num_layers].  If 2D, shape is [num_wavelen,
-        num_layers]
+        refractive index of matrix. For an index that does not depend on
+        wavelength, provide a scalar; for an index that depends on wavelength,
+        use shape (num_wavelengths, 1). To broadcast over leading axes, include
+        a wavelength axis even if it has length 1: for example, shape
+        (num_samples, 1, 1) for a matrix index that varies between samples but
+        not with wavelength.
     radius: structcol.Quantity [length], array-like
-        radius of particle
+        radius of particle, or outer radius of each layer, with shape
+        (..., num_layers). Leading axes can be used to represent different
+        particle sizes, so that calculations broadcast over them.
 
     Notes
     -----
@@ -112,17 +150,32 @@ def size_parameter(wavelen, n_matrix, radius):
 
     Returns
     -------
-    ndarray or scalar (complex or float):
-        returns scalar if both wavelen and radius are scalars. If wavelen is an
-        array, returns shape [len(wavelen), 1]. If radius is an array, returns
-        shape [1, len(radius)].  If both are arrays, returns shape
-        [len(wavelen), len(radius)]
+    ndarray, shape (..., num_wavelengths, num_layers)
+        size parameter, with at least 2 dimensions as required by the functions
+        in mie.py (see the module docstring). Scalar wavelength and radius give
+        shape (1, 1); an array of wavelengths gives (num_wavelengths, 1); an
+        array of radii gives (1, num_layers); arrays of both give
+        (num_wavelengths, num_layers). Leading axes of n_matrix and radius (see
+        above) are kept in front of the wavelength axis: for example, radii of
+        shape (num_sizes, 1) for homogeneous spheres give a size parameter of
+        shape (num_sizes, num_wavelengths, 1).
+
+    Raises
+    ------
+    ValueError
+        if n_matrix has a last axis longer than 1, or if the numbers of
+        wavelengths in wavelen and n_matrix differ and neither is 1
 
     """
-    # ensure size parameter calculation broadcasts correctly when both
-    # wavelength and radius are arrays
-    radius = np.broadcast_to(radius, (np.size(wavelen), np.size(radius)))
+    _check_n_matrix(n_matrix)
+
+    # put wavelengths along the second-to-last axis and layers along the last,
+    # with any leading axes of radius or n_matrix in front, so that the size
+    # parameter has shape (..., num_wavelengths, num_layers); numpy raises
+    # ValueError if n_matrix has a different number of wavelengths (other
+    # than 1)
     wavelen = np.reshape(wavelen, (np.size(wavelen), 1))
+    radius = np.atleast_1d(radius)[..., np.newaxis, :]
     sp = (2 * np.pi * n_matrix / wavelen * radius)
 
     # must use to('dimensionless') in case the wavelength and radius are

@@ -47,6 +47,16 @@ def to_array(strings):
     return np.array([ast.literal_eval(s) for s in strings])
 
 
+def particle_mx(particle):
+    """Returns m and x for a stored particle as arrays with a leading axis of
+    length 1, because pymie requires m and x to have at least 2 dimensions
+    (see the notes on array dimensions in the docstring of mie.py).
+
+    """
+    return (to_array(particle["m"])[np.newaxis],
+            to_array(particle["x"])[np.newaxis])
+
+
 @pytest.mark.parametrize("values", REFERENCE_VALUES["riccati"],
                          ids=lambda values: (f"z={values['z']};"
                                              f"nstop={values['nstop']}"))
@@ -88,8 +98,7 @@ def test_scatcoeffs_match_reference(particle):
     the reference (mpmath) implementation.
 
     """
-    m = to_array(particle["m"])
-    x = to_array(particle["x"])
+    m, x = particle_mx(particle)
     a = to_array(particle["a"])
     b = to_array(particle["b"])
     a_pymie, b_pymie = mie._scatcoeffs(m, x, particle["nstop"])[:, 0]
@@ -104,11 +113,10 @@ def test_internal_coeffs_match_reference(particle):
     of the reference (mpmath) implementation.
 
     """
-    m = to_array(particle["m"])
-    x = to_array(particle["x"])
+    m, x = particle_mx(particle)
     c = to_array(particle["c"])
     d = to_array(particle["d"])
-    c_pymie, d_pymie = mie._internal_coeffs(m, x, particle["nstop"])
+    c_pymie, d_pymie = mie._internal_coeffs(m, x, particle["nstop"])[:, 0]
     # Set tolerance to 1e-10 because pymie's D_n^3(x) is calculated from a
     # running product for psi_n xi_n (Mackowski eqs. 63 and 64), which loses
     # accuracy near zeros of psi_n for real x. Claude calculates a relative
@@ -126,8 +134,7 @@ def test_efficiencies_match_reference(particle):
     implementation.
 
     """
-    m = to_array(particle["m"])
-    x = to_array(particle["x"])
+    m, x = particle_mx(particle)
     qsca_pymie, qext_pymie, qback_pymie = mie.calc_efficiencies(m, x)
     g_pymie = mie.calc_g(m, x)
     assert_allclose(qsca_pymie, float(particle["qsca"]), rtol=1e-12)
@@ -150,7 +157,7 @@ def test_pis_and_taus_match_reference(values):
     values calculated from the reference implementation.
 
     """
-    theta = ast.literal_eval(values["theta"])
+    theta = np.array([ast.literal_eval(values["theta"])])
     nstop = values["nstop"]
     pi = to_array(values["pi"])
     tau = to_array(values["tau"])
@@ -162,9 +169,8 @@ def test_pis_and_taus_match_reference(values):
     # near a zero of one of the angular functions.
     n = np.arange(1, nstop + 1)
     bound = n*(n + 1)/2
-    # shape of pi_pymie and tau_pymie is (1, nstop), so we squeeze first
-    assert_allclose(pi_pymie.squeeze()/bound, pi/bound, rtol=0, atol=1e-12)
-    assert_allclose(tau_pymie.squeeze()/bound, tau/bound, rtol=0, atol=1e-12)
+    assert_allclose(pi_pymie[0]/bound, pi/bound, rtol=0, atol=1e-12)
+    assert_allclose(tau_pymie[0]/bound, tau/bound, rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
@@ -179,8 +185,7 @@ def test_amplitude_scattering_matrix_matches_reference(particle):
     if particle["S1"] is None:
         pytest.skip("S not tested at large Im x")
 
-    m = to_array(particle["m"])
-    x = to_array(particle["x"])
+    m, x = particle_mx(particle)
     thetas = to_array(particle["thetas"])
     S1 = to_array(particle["S1"])
     S2 = to_array(particle["S2"])
