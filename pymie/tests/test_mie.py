@@ -249,9 +249,10 @@ def test_incident_power_factor():
 
 
 @pytest.mark.parametrize("thetas", [
+    np.array([np.pi/4]),
     np.array([0, np.pi/4, np.pi/2, np.pi]),
     np.array([[0, np.pi/6, np.pi/4], [np.pi/2, 2*np.pi/3, np.pi]])],
-    ids=["1d", "2d"])
+    ids=["single angle", "1d", "2d"])
 def test_pis_and_taus_vectorized(thetas):
     """Tests that _pis_and_taus() returns arrays with shape
     thetas.shape + (nstop,), and that the values at each angle are identical
@@ -269,23 +270,6 @@ def test_pis_and_taus_vectorized(thetas):
         pis_i, taus_i = mie._pis_and_taus(nstop, thetas[index][np.newaxis])
         assert_equal(pis[index], pis_i[0])
         assert_equal(taus[index], taus_i[0])
-
-
-@pytest.mark.xfail(strict=True,
-                   reason="scalar theta gives a spurious leading axis")
-def test_pis_and_taus_scalar_shape():
-    """Tests that _pis_and_taus() returns arrays with shape (nstop,) for a
-    scalar angle. In general the shape should be [shape of thetas] + (nstop,).
-    Because a scalar thetas has shape equal to the empty tuple (), tuple
-    arithmetic gives shape (nstop,), with no other axes. We check that the
-    shape is not (1, nstop) because a spurious axis of length 1 broadcasts
-    silently and can lead to bugs.
-
-    """
-    nstop = 10
-    pis, taus = mie._pis_and_taus(nstop, np.pi/4)
-    assert pis.shape == (nstop,)
-    assert taus.shape == (nstop,)
 
 
 def test_differential_cross_section():

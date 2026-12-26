@@ -695,8 +695,9 @@ def _pis_and_taus(nstop, thetas):
     ----------
     nstop : int
         maximum order
-    thetas : ndarray or float
-        scattering angles, in radians
+    thetas : ndarray, shape ([angle_leading_dims], num_thetas)
+        scattering angles, in radians (see the notes on array dimensions
+        in the module docstring)
 
     Returns
     -------

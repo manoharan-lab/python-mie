@@ -150,7 +150,7 @@ def test_pis_and_taus_match_reference(values):
     values calculated from the reference implementation.
 
     """
-    theta = ast.literal_eval(values["theta"])
+    theta = np.array([ast.literal_eval(values["theta"])])
     nstop = values["nstop"]
     pi = to_array(values["pi"])
     tau = to_array(values["tau"])
@@ -162,9 +162,8 @@ def test_pis_and_taus_match_reference(values):
     # near a zero of one of the angular functions.
     n = np.arange(1, nstop + 1)
     bound = n*(n + 1)/2
-    # shape of pi_pymie and tau_pymie is (1, nstop), so we squeeze first
-    assert_allclose(pi_pymie.squeeze()/bound, pi/bound, rtol=0, atol=1e-12)
-    assert_allclose(tau_pymie.squeeze()/bound, tau/bound, rtol=0, atol=1e-12)
+    assert_allclose(pi_pymie[0]/bound, pi/bound, rtol=0, atol=1e-12)
+    assert_allclose(tau_pymie[0]/bound, tau/bound, rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
