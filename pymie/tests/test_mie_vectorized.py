@@ -162,6 +162,28 @@ def test_n_matrix_shape_rejected(func, n_matrix):
         func(n_matrix)
 
 
+def test_size_parameter_radius_leading_axes():
+    """Tests that leading axes of radius, as for a range of particle sizes,
+    are kept in front of the wavelength axis, and that the size parameter is
+    2 pi n_matrix r / wavelen at each size and wavelength.
+
+    """
+    wavelen = Quantity(np.array([400.0, 500.0, 600.0]), 'nm')
+    n_matrix = 1.33
+    # four homogeneous spheres of different sizes
+    radius = Quantity(np.array([[100.0], [150.0], [200.0], [250.0]]), 'nm')
+    x = size_parameter(wavelen, n_matrix, radius)
+    assert x.shape == (4, 3, 1)
+    expected = (2*np.pi*n_matrix * radius.magnitude[:, np.newaxis, :]
+                / wavelen.magnitude[:, np.newaxis])
+    # the two calculations differ only in the order of a few operations
+    assert_allclose(x, expected, rtol=1e-14)
+
+    # four layered spheres with two layers each
+    radius = Quantity(np.array([[100.0, 110.0]]*4), 'nm')
+    assert size_parameter(wavelen, n_matrix, radius).shape == (4, 3, 2)
+
+
 # all functions in this class are tested for various combinations of
 # wavelengths and layers
 @pytest.mark.parametrize("num_wavelen,num_layer",

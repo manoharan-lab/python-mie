@@ -140,7 +140,8 @@ def size_parameter(wavelen, n_matrix, radius):
         not with wavelength.
     radius: structcol.Quantity [length], array-like
         radius of particle, or outer radius of each layer, with shape
-        (num_layers,)
+        (..., num_layers). Leading axes can be used to represent different
+        particle sizes, so that calculations broadcast over them.
 
     Notes
     -----
@@ -154,8 +155,10 @@ def size_parameter(wavelen, n_matrix, radius):
         in mie.py (see the module docstring). Scalar wavelength and radius give
         shape (1, 1); an array of wavelengths gives (num_wavelengths, 1); an
         array of radii gives (1, num_layers); arrays of both give
-        (num_wavelengths, num_layers). Leading axes of n_matrix (see above)
-        are kept in front of the wavelength axis.
+        (num_wavelengths, num_layers). Leading axes of n_matrix and radius (see
+        above) are kept in front of the wavelength axis: for example, radii of
+        shape (num_sizes, 1) for homogeneous spheres give a size parameter of
+        shape (num_sizes, num_wavelengths, 1).
 
     Raises
     ------
@@ -166,12 +169,13 @@ def size_parameter(wavelen, n_matrix, radius):
     """
     _check_n_matrix(n_matrix)
 
-    # put wavelengths along the second-to-last axis and layers along the
-    # last, so that the size parameter has shape (..., num_wavelengths,
-    # num_layers); numpy raises ValueError if n_matrix has a different number
-    # of wavelengths (other than 1)
-    radius = np.broadcast_to(radius, (np.size(wavelen), np.size(radius)))
+    # put wavelengths along the second-to-last axis and layers along the last,
+    # with any leading axes of radius or n_matrix in front, so that the size
+    # parameter has shape (..., num_wavelengths, num_layers); numpy raises
+    # ValueError if n_matrix has a different number of wavelengths (other
+    # than 1)
     wavelen = np.reshape(wavelen, (np.size(wavelen), 1))
+    radius = np.atleast_1d(radius)[..., np.newaxis, :]
     sp = (2 * np.pi * n_matrix / wavelen * radius)
 
     # must use to('dimensionless') in case the wavelength and radius are
