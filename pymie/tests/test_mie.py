@@ -272,6 +272,25 @@ def test_pis_and_taus_vectorized(thetas):
         assert_equal(taus[index], taus_i[0])
 
 
+@pytest.mark.parametrize("func", [
+    lambda theta: mie._pis_and_taus(10, theta),
+    lambda theta: mie.amplitude_scattering_matrix(np.array([[1.5]]),
+                                                  np.array([[10.0]]), theta),
+    lambda theta: mie.calc_ang_scat(np.array([[1.5]]), np.array([[10.0]]),
+                                    theta)],
+    ids=["_pis_and_taus", "amplitude_scattering_matrix", "calc_ang_scat"])
+def test_scalar_theta_rejected(func):
+    """Tests that a scalar theta raises ValueError. The notes on array
+    dimensions in the mie.py docstring specify that theta must have an angle
+    axis; without one, the results would not have the expected shape.
+    _pis_and_taus() checks the shape, and the public functions of the
+    scattering angle call it.
+
+    """
+    with pytest.raises(ValueError):
+        func(np.pi/4)
+
+
 def test_differential_cross_section():
     """Tests that the differential cross-sections from calc_ang_scat() are the
     same with and without kd for a non-absorbing medium, since the attenuation

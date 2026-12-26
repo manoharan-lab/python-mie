@@ -720,8 +720,10 @@ def _pis_and_taus(nstop, thetas):
     # nstop may be passed as an array; use its largest value, as an integer
     nstop = int(np.max(nstop))
 
-    # make theta an array if it's not already
-    thetas = np.atleast_1d(thetas)
+    thetas = np.asarray(thetas)
+    if thetas.ndim == 0:
+        raise ValueError("thetas must have an angle axis; see the notes on "
+                         "array dimensions in the docstring of mie.py")
     mu = np.cos(thetas)
 
     # put the order axis first, so that pis[n] (all angles for one order) is
