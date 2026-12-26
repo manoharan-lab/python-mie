@@ -262,7 +262,7 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     """
     _check_polarization(polarization)
 
-    nstop = _nstop(x.max())
+    nstop = _nstop(np.max(x))
     coeffs = _scatcoeffs(m, x, nstop)
     n = np.arange(nstop) + 1
     prefactor = (2*n + 1.) / (n*(n + 1.))
@@ -446,7 +446,7 @@ def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
 
     """
     if nstop is None:
-        nstop = _nstop(x.max())
+        nstop = _nstop(np.max(x))
     albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
 
     cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
@@ -508,7 +508,7 @@ def calc_efficiencies(m, x):
 
     # efficiency = dimensionless cross section / dimensionless geometric
     # cross section (pi x^2), using the size parameter of the outer layer
-    geometric = np.pi * np.abs(x.max(axis=-1))**2
+    geometric = np.pi * np.abs(np.max(x, axis=-1))**2
     return cscat/geometric, cext/geometric, cback/geometric
 
 
@@ -784,9 +784,14 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     multilayered sphere," Applied Optics 42(9), 1710-1720 (2003).
 
     """
+    if np.ndim(m) < 2 or np.ndim(x) < 2:
+        raise ValueError("m and x must have at least 2 dimensions; see the "
+                         "notes on array dimensions in the docstring of "
+                         "mie.py")
+
     # calculate nstop based on largest radius
     if nstop is None:
-        nstop = _nstop(x.max())
+        nstop = _nstop(np.max(x))
 
     if m.shape[-1] == 1:
         # homogeneous sphere: H_n^a = H_n^b = D_n(mx)
@@ -1442,7 +1447,7 @@ def amplitude_scattering_matrix(m, x, thetas):
 
     """
     # calculate n-array
-    nstop = _nstop(x.max())
+    nstop = _nstop(np.max(x))
     n = np.arange(nstop)+1.
     prefactor = (2*n + 1) / (n*(n + 1))
 

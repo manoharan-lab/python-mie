@@ -80,13 +80,13 @@ def test_cross_sections_match_efficiencies(m, x):
     The nondimensional backscattering cross-section k^2 c_back = |S_1(pi)|^2.
 
     """
-    m = np.array(m)
-    x = np.array(x)
+    m = np.array([m])
+    x = np.array([x])
     # cross-sections returned are nondimensional (k_medium^2 * c)
     cscat, cext, cabs, cback, g = mie.calc_cross_sections(m, x)
     qscat, qext, qback = mie.calc_efficiencies(m, x)
     # nondimensional geometric cross section to convert Q to k^2 c
-    geometric = np.pi * x[-1]**2
+    geometric = np.pi * x[..., -1]**2
 
     assert_allclose(cscat, qscat * geometric, rtol=1e-14)
     assert_allclose(cext, qext * geometric, rtol=1e-14)
@@ -111,15 +111,15 @@ def test_optical_theorem(m, x):
     optical theorem (B&H eq. 4.76 after substituting Q_ext = C_ext/(pi a^2))
 
     """
-    m = np.array(m)
-    x = np.array(x)
+    m = np.array([m])
+    x = np.array([x])
     _, qext, _ = mie.calc_efficiencies(m, x)
     S1, S2 = mie.amplitude_scattering_matrix(m, x, np.array([0.0]))
     # S1(0) = S2(0) because pi_n = tau_n = n(n+1)/2 in the forward direction
     # (theta = 0, or mu = cos(theta) = 1; see B&H p. 112).
     assert_allclose(S1[..., 0], S2[..., 0], rtol=1e-12)
 
-    qext_optical_theorem = 4 / x[-1]**2 * S1[..., 0].real
+    qext_optical_theorem = 4 / x[..., -1]**2 * S1[..., 0].real
     # both are sums over the same coefficients, so only roundoff errors
     assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
 
@@ -270,6 +270,33 @@ def test_pis_and_taus_vectorized(thetas):
         pis_i, taus_i = mie._pis_and_taus(nstop, thetas[index][np.newaxis])
         assert_equal(pis[index], pis_i[0])
         assert_equal(taus[index], taus_i[0])
+
+
+@pytest.mark.parametrize("m, x", [
+    (1.5, 10.0),
+    (np.array([1.5]), np.array([10.0])),
+    (np.array([1.5, 1.2]), np.array([5.0, 10.0]))],
+    ids=["scalar", "homogeneous, layer axis only", "layered, layer axis only"])
+@pytest.mark.parametrize("func", [
+    mie.calc_cross_sections,
+    mie.calc_efficiencies,
+    mie.calc_g,
+    lambda m, x: mie.amplitude_scattering_matrix(m, x, np.array([0.0])),
+    lambda m, x: mie.calc_ang_scat(m, x, np.array([0.0])),
+    lambda m, x: mie.calc_integrated_cross_section(m, x, np.array([0.0]))],
+    ids=["calc_cross_sections", "calc_efficiencies", "calc_g",
+         "amplitude_scattering_matrix", "calc_ang_scat",
+         "calc_integrated_cross_section"])
+def test_m_and_x_with_fewer_than_2_dims_rejected(func, m, x):
+    """Tests that scalar m and x, or m and x with only a layer axis, raise
+    ValueError. The notes on array dimensions in the docstring of mie.py
+    specify that m and x must have at least 2 dimensions; with fewer, the
+    results would not have the expected shape. _scatcoeffs() checks the shape,
+    and the public functions of m and x call it.
+
+    """
+    with pytest.raises(ValueError):
+        func(m, x)
 
 
 @pytest.mark.parametrize("func", [
@@ -496,10 +523,10 @@ def test_extinction_quasistatic_absorbing_medium(n_particle):
 
     """
     n_matrix = 1.33 + 0.133j
-    m = np.array([n_particle/n_matrix])
-    x = np.array([0.003*n_matrix/n_matrix.real])
+    m = n_particle/n_matrix
+    x = 0.003 * n_matrix/n_matrix.real
     beta = (m**2 - 1)/(m**2 + 2)
-    cext = mie.calc_cross_sections(m, x)[1]
+    cext = mie.calc_cross_sections(np.array([[m]]), np.array([[x]]))[1]
     cext_quasistatic = 4*np.pi*np.abs(x)**2*np.imag(x*beta)
     # The leading correction to the dipole term is of relative order x^2,
     # with a coefficient of order 1 that depends on m, so we expect a
@@ -937,10 +964,10 @@ def test_wiscombe(m_w, x, qext_w, qsca_w, g_w, S1_0_w, S1_180_w):
 
     """
     # convert to pymie's convention
-    m = np.array([np.conj(m_w)])
+    m = np.array([[np.conj(m_w)]])
     S1_0 = np.conj(S1_0_w)
     S1_180 = np.conj(S1_180_w)
-    x = np.array([x])
+    x = np.array([[x]])
 
     qsca, qext, _ = mie.calc_efficiencies(m, x)
     g = mie.calc_g(m, x)
