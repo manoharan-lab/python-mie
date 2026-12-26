@@ -789,6 +789,10 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
                          "notes on array dimensions in the docstring of "
                          "mie.py")
 
+    if np.shape(m)[-1] != np.shape(x)[-1]:
+        raise ValueError("length of the last axis (which represents number "
+                         "of layers) must be the same for m and x")
+
     # calculate nstop based on largest radius
     if nstop is None:
         nstop = _nstop(np.max(x))

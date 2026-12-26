@@ -272,27 +272,49 @@ def test_pis_and_taus_vectorized(thetas):
         assert_equal(taus[index], taus_i[0])
 
 
+# public functions of m and x, for testing that they reject inputs that don't
+# follow the notes on array dimensions in the docstring of mie.py
+FUNCTIONS_OF_M_AND_X = {
+    "calc_cross_sections": mie.calc_cross_sections,
+    "calc_efficiencies": mie.calc_efficiencies,
+    "calc_g": mie.calc_g,
+    "amplitude_scattering_matrix":
+        lambda m, x: mie.amplitude_scattering_matrix(m, x, np.array([0.0])),
+    "calc_ang_scat": lambda m, x: mie.calc_ang_scat(m, x, np.array([0.0])),
+    "calc_integrated_cross_section":
+        lambda m, x: mie.calc_integrated_cross_section(m, x, np.array([0.0]))}
+
+
 @pytest.mark.parametrize("m, x", [
     (1.5, 10.0),
     (np.array([1.5]), np.array([10.0])),
     (np.array([1.5, 1.2]), np.array([5.0, 10.0]))],
     ids=["scalar", "homogeneous, layer axis only", "layered, layer axis only"])
-@pytest.mark.parametrize("func", [
-    mie.calc_cross_sections,
-    mie.calc_efficiencies,
-    mie.calc_g,
-    lambda m, x: mie.amplitude_scattering_matrix(m, x, np.array([0.0])),
-    lambda m, x: mie.calc_ang_scat(m, x, np.array([0.0])),
-    lambda m, x: mie.calc_integrated_cross_section(m, x, np.array([0.0]))],
-    ids=["calc_cross_sections", "calc_efficiencies", "calc_g",
-         "amplitude_scattering_matrix", "calc_ang_scat",
-         "calc_integrated_cross_section"])
+@pytest.mark.parametrize("func", FUNCTIONS_OF_M_AND_X.values(),
+                         ids=FUNCTIONS_OF_M_AND_X.keys())
 def test_m_and_x_with_fewer_than_2_dims_rejected(func, m, x):
     """Tests that scalar m and x, or m and x with only a layer axis, raise
     ValueError. The notes on array dimensions in the docstring of mie.py
     specify that m and x must have at least 2 dimensions; with fewer, the
     results would not have the expected shape. _scatcoeffs() checks the shape,
     and the public functions of m and x call it.
+
+    """
+    with pytest.raises(ValueError):
+        func(m, x)
+
+
+@pytest.mark.parametrize("m, x", [
+    (np.array([[1.5]]), np.array([[5.0, 7.5, 10.0]])),
+    (np.array([[1.5, 1.2]]), np.array([[5.0, 7.5, 10.0]]))],
+    ids=["homogeneous m", "layered m"])
+@pytest.mark.parametrize("func", FUNCTIONS_OF_M_AND_X.values(),
+                         ids=FUNCTIONS_OF_M_AND_X.keys())
+def test_m_and_x_with_different_numbers_of_layers_rejected(func, m, x):
+    """Tests that m and x with different numbers of layers (lengths of the
+    last axis) raise ValueError. This can happen if sizes for a range of
+    particles are put along the layer axis instead of a leading axis; for a
+    homogeneous m, the result would otherwise be silently wrong.
 
     """
     with pytest.raises(ValueError):
