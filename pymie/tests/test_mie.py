@@ -363,6 +363,25 @@ def test_scalar_phis_rejected(func):
         func(0.5)
 
 
+@pytest.mark.parametrize("func", [
+    lambda kd: mie.calc_ang_scat(np.full((3, 1), 1.5), np.full((3, 1), 10.0),
+                                 np.array([0.5]), kd=kd),
+    lambda kd: mie.integrate_intensity(np.ones((3, 2, 2)),
+                                       np.array([0.5, 1.0]), kd=kd,
+                                       polarization=mie.UNPOLARIZED)],
+    ids=["calc_ang_scat", "integrate_intensity"])
+def test_kd_with_trailing_axis_rejected(func):
+    """Tests that kd with more dimensions than the leading dimensions of m and
+    x (or of dscat) raises ValueError. The conventions in the docstring of
+    mie.py specify that kd is a scalar or has shape (...); a kd with a trailing
+    axis, as from x[..., -1:], would otherwise broadcast against the angle axis
+    and silently give the wrong shape.
+
+    """
+    with pytest.raises(ValueError):
+        func(np.full((3, 1), 30.0))
+
+
 def test_differential_cross_section():
     """Tests that the differential cross-sections from calc_ang_scat() are the
     same with and without kd for a non-absorbing medium, since the attenuation

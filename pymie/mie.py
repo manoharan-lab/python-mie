@@ -292,8 +292,14 @@ def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     # which is the factor usually used to get the final intensity in a
     # non-absorbing medium (p. 113 of Bohren and Huffman).
     if kd is not None:
+        # kd must not have more dimensions than the leading dimensions of x;
+        # a trailing axis would broadcast against the theta axis
+        if np.ndim(kd) > np.ndim(x) - 1:
+            raise ValueError("kd must be a scalar or have shape (...), the "
+                             "leading dimensions of m and x; see the "
+                             "docstring of mie.py")
         # add axes corresponding to theta and polarization
-        kd = np.atleast_1d(kd)[..., np.newaxis, np.newaxis]
+        kd = np.asarray(kd)[..., np.newaxis, np.newaxis]
         # The factor is normally e^(-2 Im(kd))/|kd|^2, but we simplify it to
         # e^(-2 Im(kd)) so that the resulting non-dimensional cross-sections
         # can be dimensionalized by multiplying by 1/|k|^2 (just as with
@@ -1421,7 +1427,13 @@ def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
     # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
     # 10, and _incident_power_factor())
     if kd is not None:
-        kd = np.atleast_1d(kd)
+        # kd must not have more dimensions than sigma; a trailing axis would
+        # broadcast against it
+        if np.ndim(kd) > np.ndim(sigma):
+            raise ValueError("kd must be a scalar or have shape (...), the "
+                             "leading dimensions of dscat; see the docstring "
+                             "of mie.py")
+        kd = np.asarray(kd)
         sigma = sigma / (2*_incident_power_factor(2*kd.imag))
 
     return sigma
