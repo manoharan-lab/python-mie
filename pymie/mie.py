@@ -795,6 +795,35 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     multilayer sphere, `_multilayer_h()` calculates H_n^a and H_n^b in the
     outer layer using the recurrence over layers discussed by Yang.
 
+    At small x, the numerator of Yang eq. 15 for b_n is a small difference of
+    two large terms. To avoid this cancellation, we eliminate psi_{n-1} and
+    zeta_{n-1} using the recurrence relation for spherical Bessel functions
+    (and, by extension, the Riccati-Bessel functions) from B&H eq. 4.11:
+    f_{n-1} = (2n+1)/x f_n - f_{n+1}, which gives
+
+        b_n = (psi_{n+1} - G_n psi_n) / (zeta_{n+1} - G_n zeta_n),
+
+    where G_n = (n+1)/x - m H_n^b, with m and x for the outer layer, and Yang's
+    zeta_n is xi_n in B&H notation. For a homogeneous sphere, H_n^b = D_n(mx)
+    (Yang eq. 13a). From the relations
+
+        D_n(z) = (n+1)/z - psi_{n+1}(z)/psi_n(z) and
+        D_{n+1}(z) = psi_n(z)/psi_{n+1}(z) - (n+1)/z,
+
+    which can be derived from Yang eq. 9, the derivative relation for
+    spherical Bessel functions, and the recurrence above, we have
+
+        G_n = m psi_{n+1}(mx)/psi_n(mx) = m/(D_{n+1}(mx) + (n+1)/(mx)),
+
+    which involves no subtraction (G_n is m times the bracketed term in the
+    downward recurrence for D_n, so we take it before the subtraction that
+    gives D_n). The cost is one extra order of each of D_n, psi, and xi.
+
+    For a multilayer sphere, we calculate G_n from H_n^b by subtraction, so the
+    cancellation remains: at small x, b_n and the asymmetry parameter are less
+    precise than for a homogeneous sphere, though the cross sections are not
+    affected.
+
     References
     ----------
     [1] W. Yang, "Improved recursive algorithm for light scattering by a
@@ -807,13 +836,18 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     if nstop is None:
         nstop = _nstop(np.max(x))
 
+    # n + 1 for orders n = 1, ..., nstop (see Notes for why n+1)
+    n_plus_1 = np.arange(2, nstop + 2)
+
     if m.shape[-1] == 1:
-        # homogeneous sphere: H_n^a = H_n^b = D_n(mx)
+        # homogeneous sphere: H_n^a = H_n^b = D_n(mx), for n = 0, ..., nstop.
+        # We also need D_{nstop+1} to calculate G_n (see Notes)
         z = (m * x)[..., 0]     # remove unneeded layer axis
-        ha = mie_specfuncs.dn_1_down(z, nstop + 1, nstop,
-                                     mie_specfuncs.lentz_dn1(z, nstop + 1,
+        dn = mie_specfuncs.dn_1_down(z, nstop + 2, nstop + 1,
+                                     mie_specfuncs.lentz_dn1(z, nstop + 2,
                                                              eps1, eps2))
-        hb = ha
+        ha = dn[..., :-1]
+        gn = m/(dn[..., 2:] + n_plus_1/z[..., np.newaxis])
     else:
         if m.size != x.size:
             raise ValueError("Arrays of layer indices and size parameters "
@@ -821,20 +855,21 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         m = m.astype(complex)
         x = x.astype(complex)
         ha, hb = _multilayer_h(m, x, nstop, eps1, eps2)
+        gn = n_plus_1/x[..., -1:] - m[..., -1:]*hb[..., 1:]
 
     # index and size parameter of the outer layer, keeping the layer axis for
     # broadcasting against the order axis
     m_outer = m[..., -1:]
     x_outer = x[..., -1:]
-    psi, xi = mie_specfuncs.riccati_psi_xi(x_outer, nstop)
+    psi, xi = mie_specfuncs.riccati_psi_xi(x_outer, nstop + 1)
 
-    # Yang eqs. 14 and 15 (B&H eq. 4.88) for orders n = 1, ..., nstop, with
-    # psi and xi also needed at n-1
+    # Yang eq. 14 (B&H eq. 4.88) for a_n and the rearranged form of Yang eq.
+    # 15 for b_n (see Notes), for orders n = 1, ..., nstop, with psi and xi
+    # also needed at n-1 and n+1
     n_over_x = np.arange(1, nstop + 1) / x_outer
-    psi_n, psi_nm1 = psi[..., 1:], psi[..., :-1]
-    xi_n, xi_nm1 = xi[..., 1:], xi[..., :-1]
+    psi_nm1, psi_n, psi_np1 = psi[..., :-2], psi[..., 1:-1], psi[..., 2:]
+    xi_nm1, xi_n, xi_np1 = xi[..., :-2], xi[..., 1:-1], xi[..., 2:]
     fa = ha[..., 1:]/m_outer + n_over_x
-    fb = hb[..., 1:]*m_outer + n_over_x
 
     # In a vectorized calculation, nstop is set by the largest x. For a much
     # smaller x, xi_n can overflow at orders far above that element's own
@@ -844,11 +879,11 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     # smallest floating-point number, so we set them to zero
     with np.errstate(over="ignore", invalid="ignore"):
         denominator_a = fa*xi_n - xi_nm1
-        denominator_b = fb*xi_n - xi_nm1
+        denominator_b = xi_np1 - gn*xi_n
         an = np.where(np.isfinite(denominator_a),
                       (fa*psi_n - psi_nm1) / denominator_a, 0)
         bn = np.where(np.isfinite(denominator_b),
-                      (fb*psi_n - psi_nm1) / denominator_b, 0)
+                      (psi_np1 - gn*psi_n) / denominator_b, 0)
 
     # coefficient array has shape (2, ..., nstop)
     return np.array([an, bn])

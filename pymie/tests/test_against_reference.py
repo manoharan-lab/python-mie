@@ -102,8 +102,8 @@ def test_scatcoeffs_match_reference(particle):
     a = to_array(particle["a"])
     b = to_array(particle["b"])
     a_pymie, b_pymie = mie._scatcoeffs(m, x, particle["nstop"])[:, 0]
-    assert_allclose(a_pymie, a, rtol=1e-10, atol=1e-13)
-    assert_allclose(b_pymie, b, rtol=1e-10, atol=1e-13)
+    assert_allclose(a_pymie, a, rtol=1e-12, atol=1e-13)
+    assert_allclose(b_pymie, b, rtol=1e-12, atol=1e-13)
 
 
 @pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
@@ -144,10 +144,7 @@ def test_efficiencies_match_reference(particle):
         pytest.skip("Q_ext, Q_back, and g not tested at large Im x")
     assert_allclose(qext_pymie, float(particle["qext"]), rtol=1e-12)
     assert_allclose(qback_pymie, float(particle["qback"]), rtol=1e-12)
-    # looser tolerance for g because pymie calculates b_1 with a larger
-    # relative error than a_1 using B&H 4.88 (perhaps because of cancellation
-    # in the numerator at small x)
-    assert_allclose(g_pymie, float(particle["g"]), rtol=1e-10)
+    assert_allclose(g_pymie, float(particle["g"]), rtol=1e-12)
 
 
 @pytest.mark.parametrize("values", REFERENCE_VALUES["angular"],
