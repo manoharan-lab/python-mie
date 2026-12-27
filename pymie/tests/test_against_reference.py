@@ -102,8 +102,13 @@ def test_scatcoeffs_match_reference(particle):
     a = to_array(particle["a"])
     b = to_array(particle["b"])
     a_pymie, b_pymie = mie._scatcoeffs(m, x, particle["nstop"])[:, 0]
-    assert_allclose(a_pymie, a, rtol=1e-12, atol=1e-13)
-    assert_allclose(b_pymie, b, rtol=1e-12, atol=1e-13)
+    # At high orders, the coefficients decay rapidly, and relative errors are
+    # not meaningful. We therefore also use an absolute tolerance, scaled by
+    # the largest coefficient so that it is meaningful for small particles,
+    # whose coefficients are all much smaller than 1.
+    scale = max(np.max(np.abs(a)), np.max(np.abs(b)))
+    assert_allclose(a_pymie, a, rtol=1e-12, atol=1e-13*scale)
+    assert_allclose(b_pymie, b, rtol=1e-12, atol=1e-13*scale)
 
 
 @pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
