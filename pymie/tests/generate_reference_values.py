@@ -52,8 +52,8 @@ OUTPUT_FILE = Path(__file__).with_name("reference_values.json")
 # values of m, x to use in calculating scattering coefficients. Per pymie
 # convention, both m and x must be at least one-dimensional. Homogeneous
 # spheres have a one-dimensional m (and x) with a single value. Multilayer
-# spheres have a one-dimensional m (and x) with values for each layer.  For
-# now, only homogeneous spheres are supported by the reference implementation.
+# spheres have a one-dimensional m (and x) with values for each layer,
+# innermost first.
 MX_VALUES = [([1.5], [0.1]),
              ([1.5], [10.0]),
              ([0.8], [10.0]),
@@ -79,7 +79,15 @@ MX_VALUES = [([1.5], [0.1]),
              ([1.126 - 0.042j], [100.0 + 4j]),
              ([1.44 + 0.397j], [10.0 + 0.4j]),
              # particle in a strongly absorbing medium (see MAX_IMAG_X)
-             ([1.126 - 0.042j], [1000.0 + 25j])]
+             ([1.126 - 0.042j], [1000.0 + 25j]),
+             # layered spheres: core-shell particles in the Rayleigh regime, a
+             # core with an absorbing shell, three layers with an absorbing
+             # middle layer, and a large particle with a thin absorbing shell
+             ([1.59, 1.33], [0.005, 0.01]),
+             ([1.59, 1.33], [0.05, 0.1]),
+             ([1.5, 1.2 + 0.1j], [5.0, 10.0]),
+             ([1.2, 1.5 + 0.5j, 1.33], [3.0, 8.0, 10.0]),
+             ([1.33, 1.59 + 0.001j], [90.0, 100.0])]
 
 # For large Im(x), Q_ext, Q_back, g, and S are sums of terms much larger in
 # magnitude than the result, so double precision can't give them to a fixed
@@ -197,20 +205,24 @@ def particle_values(m, x, output=True):
     convention).  If output is True (default) print status message.
 
     """
-    if len(m) > 1:
-        raise NotImplementedError("layered particles not yet supported "
-                                  "by reference implementation")
-
     # use the outermost layer to set the stopping criterion
     nstop = int(mie._nstop(x[-1]))
     with mpmath.workdps(WORKING_DIGITS):
-        x_outer = mpmath.mpmathify(x[-1])
+        m_layers = [mpmath.mpmathify(m_layer) for m_layer in m]
+        x_layers = [mpmath.mpmathify(x_layer) for x_layer in x]
+        x_outer = x_layers[-1]
         with report("scattering coefficients", output):
-            a, b = mie_reference.scatcoeffs(mpmath.mpmathify(m[0]),
-                                            mpmath.mpmathify(x[0]), nstop)
-        with report("internal coefficients", output):
-            c, d = mie_reference.internal_coeffs(mpmath.mpmathify(m[0]),
-                                                 mpmath.mpmathify(x[0]), nstop)
+            if len(m) == 1:
+                a, b = mie_reference.scatcoeffs(m_layers[0], x_outer, nstop)
+            else:
+                a, b = mie_reference.scatcoeffs_layered(m_layers, x_layers,
+                                                        nstop)
+        # the reference implementation calculates internal coefficients only
+        # for homogeneous spheres
+        if len(m) == 1:
+            with report("internal coefficients", output):
+                c, d = mie_reference.internal_coeffs(m_layers[0], x_outer,
+                                                     nstop)
         with report("efficiencies", output):
             qsca, qext, qback, g = mie_reference.efficiencies(a, b, x_outer)
         with report("amplitude scattering matrix", output):
@@ -225,8 +237,9 @@ def particle_values(m, x, output=True):
               "nstop": nstop,
               "a": [to_string(an) for an in a],
               "b": [to_string(bn) for bn in b],
-              "c": [to_string(cn) for cn in c],
-              "d": [to_string(dn) for dn in d],
+              # we don't calculate internal coefficients for layered spheres
+              "c": [to_string(cn) for cn in c] if len(m) == 1 else None,
+              "d": [to_string(dn) for dn in d] if len(m) == 1 else None,
               "qsca": mpmath.nstr(qsca, STORED_DIGITS),
               "qext": mpmath.nstr(qext, STORED_DIGITS),
               "qback": mpmath.nstr(qback, STORED_DIGITS),

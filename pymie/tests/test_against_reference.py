@@ -91,8 +91,26 @@ def particle_id(particle):
     return f"m={','.join(particle['m'])};x={','.join(particle['x'])}"
 
 
-@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
-                         ids=particle_id)
+# IDs of layered spheres at small x, for which pymie's multilayer calculation
+# of the scattering coefficients loses precision
+SMALL_X_LAYERED = ["m=1.59,1.33;x=0.005,0.01", "m=1.59,1.33;x=0.05,0.1"]
+
+
+def particle_params(xfail_ids):
+    """Returns the stored particles as pytest parameters, with those whose IDs
+    are in xfail_ids marked as strict xfails.
+
+    """
+    xfail = pytest.mark.xfail(strict=True,
+                              reason="pymie loses precision for layered "
+                              "spheres at small x")
+    return [pytest.param(particle, id=particle_id(particle),
+                         marks=xfail if particle_id(particle) in xfail_ids
+                         else ())
+            for particle in REFERENCE_VALUES["particles"]]
+
+
+@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
 def test_scatcoeffs_match_reference(particle):
     """Tests that pymie's scattering coefficients match the stored values of
     the reference (mpmath) implementation.
@@ -119,6 +137,10 @@ def test_internal_coeffs_match_reference(particle):
 
     """
     m, x = particle_mx(particle)
+    # the reference implementation calculates internal coefficients only for
+    # homogeneous spheres
+    if particle["c"] is None:
+        pytest.skip("internal coefficients not tested for layered spheres")
     c = to_array(particle["c"])
     d = to_array(particle["d"])
     c_pymie, d_pymie = mie._internal_coeffs(m, x, particle["nstop"])[:, 0]
@@ -131,8 +153,7 @@ def test_internal_coeffs_match_reference(particle):
     assert_allclose(d_pymie, d, rtol=1e-10)
 
 
-@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
-                         ids=particle_id)
+@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
 def test_efficiencies_match_reference(particle):
     """Tests that pymie's scattering efficiencies (including asymmetry
     parameter) match the stored values from the mpmath reference
@@ -175,8 +196,7 @@ def test_pis_and_taus_match_reference(values):
     assert_allclose(tau_pymie[0]/bound, tau/bound, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
-                         ids=particle_id)
+@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
 def test_amplitude_scattering_matrix_matches_reference(particle):
     """Tests that pymie's scattering amplitude matrix elements S_1 and S_2
     match the stored values from the mpmath reference implementation.
