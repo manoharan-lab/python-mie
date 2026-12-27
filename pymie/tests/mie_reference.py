@@ -119,6 +119,24 @@ def riccati_psi_xi(z, nstop):
     return psi, xi
 
 
+def riccati_chi(z, n):
+    """Calculates Riccati-Bessel function chi_n(z) using mpmath's Bessel
+    function of the second kind. From B&H p. 183,
+
+        chi_n(z) = -z y_n(z)
+
+    where y_n(z) is the spherical Bessel function of the second kind of order
+    n. We use B&H eq. 4.10 to express y_n(z) in terms of the Bessel function of
+    the second kind:
+
+        y_n(z) = sqrt(pi / (2z)) Y_nu(z) where nu = n+1/2
+
+    """
+    # prefactor includes factor of z in z*y_n(z)
+    return -mpmath.sqrt(mpmath.pi*z/2) * mpmath.bessely(n + mpmath.mpf(1)/2,
+                                                        z)
+
+
 def scatcoeffs(m, x, nstop):
     """Calculates Mie scattering coefficients a_n and b_n for n = 1, ..., nstop
     from Bohren and Huffman eqs. 4.56 and 4.57. As B&H note, these equations
@@ -156,6 +174,181 @@ def scatcoeffs(m, x, nstop):
               (psi_mx * dxi_x  - m * xi_x * dpsi_mx))
         a.append(an)
         b.append(bn)
+    return a, b
+
+
+def scatcoeffs_layered(m, x, nstop):
+    """Calculates Mie scattering coefficients a_n and b_n for n = 1, ..., nstop
+    for a layered sphere by generalizing B&H's solution for a coated sphere
+    (section 8.1) to any number of layers.
+
+    B&H eqs. 8.1 give eight equations for the coefficients of the fields in the
+    core (c_n, d_n), the coating (f_n, g_n, v_n, w_n), and the medium (a_n,
+    b_n). With mu = mu_1 = mu_2, the second and fourth equations, which apply
+    at the boundary of the core (x = ka), become, after some rearranging,
+
+        m_1 [g_n psi_n'(m_2 x) - w_n chi_n'(m_2 x)] = m_2 d_n psi_n'(m_1 x),
+        g_n psi_n(m_2 x) - w_n chi_n(m_2 x) = d_n psi_n(m_1 x),
+
+    where m_1 is the index of the core relative to the medium, m_2 is the index
+    of the coating relative to the medium, and psi and chi are Riccati-Bessel
+    functions. We divide both equations by g_n, write w_n/g_n = A_n, and
+    eliminate d_n/g_n:
+
+        m_1 psi_n(m_1 x) [psi_n'(m_2 x) - A_n chi_n'(m_2 x)]
+            = m_2 psi_n'(m_1 x) [psi_n(m_2 x) - A_n chi_n(m_2 x)].
+
+    Solving for A_n yields B&H eq. 8.2. The fifth and seventh equations, which
+    apply at the outer boundary (y = kb), become
+
+        m_2 [psi_n'(y) - a_n xi_n'(y)] = g_n psi_n'(m_2 y) - w_n chi_n'(m_2 y),
+        psi_n(y) - a_n xi_n(y) = g_n psi_n(m_2 y) - w_n chi_n(m_2 y).
+
+    We divide both equations by g_n and eliminate 1/g_n to find
+
+        [psi_n'(m_2 y) - A_n chi_n'(m_2 y)] [psi_n(y) - a_n xi_n(y)]
+            = m_2 [psi_n(m_2 y) - A_n chi_n(m_2 y)] [psi_n'(y) - a_n xi_n'(y)].
+
+    Solving for a_n yields B&H eq. 8.2. Similarly, the first and third
+    equations become
+
+        m_1 [f_n psi_n(m_2 x) - v_n chi_n(m_2 x)] = m_2 c_n psi_n(m_1 x),
+        f_n psi_n'(m_2 x) - v_n chi_n'(m_2 x) = c_n psi_n'(m_1 x).
+
+    We divide by f_n, write v_n/f_n = B_n, eliminate c_n/f_n, and solve for B_n
+    to obtain B&H eq. 8.2 for B_n. The sixth and eighth equations become
+
+        m_2 [psi_n(y) - b_n xi_n(y)] = f_n psi_n(m_2 y) - v_n chi_n(m_2 y),
+        psi_n'(y) - b_n xi_n'(y) = f_n psi_n'(m_2 y) - v_n chi_n'(m_2 y).
+
+    We divide by f_n, eliminate 1/f_n, and solve for b_n to obtain B&H eq. 8.2
+    for b_n.
+
+    For a sphere with L layers, layer l has relative index m_l and outer
+    boundary at size parameter x_l. We label the coefficients of the fields in
+    layer l with a superscript (l), so that the coefficients g_n, w_n, f_n, and
+    v_n of the coating become g_n^(l), w_n^(l), f_n^(l), and v_n^(l), and we
+    write A_n^(l) = w_n^(l)/g_n^(l) and B_n^(l) = v_n^(l)/f_n^(l). As in B&H,
+    the field in the core contains no chi_n, which diverges at the origin, so
+    A_n^(1) = B_n^(1) = 0. We also define
+
+        U_n^(l)(z) = psi_n(z) - A_n^(l) chi_n(z),
+        V_n^(l)(z) = psi_n(z) - B_n^(l) chi_n(z),
+
+    with U_n^(l)' and V_n^(l)' their derivatives with respect to z. These are
+    the bracketed terms in B&H eq. 8.2 for a_n and b_n when l = 2 and
+    z = m_2 y. The result is that for l = 1, ..., L-1,
+
+        A_n^(l+1) = [m_{l+1} psi_n(m_{l+1} x_l) U_n^(l)'(m_l x_l)
+                     - m_l psi_n'(m_{l+1} x_l) U_n^(l)(m_l x_l)]
+                  / [m_{l+1} chi_n(m_{l+1} x_l) U_n^(l)'(m_l x_l)
+                     - m_l chi_n'(m_{l+1} x_l) U_n^(l)(m_l x_l)],
+
+        B_n^(l+1) = [m_{l+1} V_n^(l)(m_l x_l) psi_n'(m_{l+1} x_l)
+                     - m_l psi_n(m_{l+1} x_l) V_n^(l)'(m_l x_l)]
+                  / [m_{l+1} chi_n'(m_{l+1} x_l) V_n^(l)(m_l x_l)
+                     - m_l V_n^(l)'(m_l x_l) chi_n(m_{l+1} x_l)],
+
+    and
+
+        a_n = [psi_n(x_L) U_n^(L)'(m_L x_L) - m_L psi_n'(x_L) U_n^(L)(m_L x_L)]
+            / [xi_n(x_L) U_n^(L)'(m_L x_L) - m_L xi_n'(x_L) U_n^(L)(m_L x_L)],
+
+        b_n = [m_L psi_n(x_L) V_n^(L)'(m_L x_L) - psi_n'(x_L) V_n^(L)(m_L x_L)]
+            / [m_L xi_n(x_L) V_n^(L)'(m_L x_L) - xi_n'(x_L) V_n^(L)(m_L x_L)].
+
+    The expressions for a_n and b_n are B&H eq. 8.2 with layer L in place of
+    the coating (m_2 -> m_L, y -> x_L, A_n -> A_n^(L), B_n -> B_n^(L)). This
+    makes sense because the boundary conditions at the outer surface involve
+    only the outermost layer and the medium.
+
+    The expressions for A_n^(l+1) and B_n^(l+1) are B&H eq. 8.2 for A_n and B_n
+    with m_1 -> m_l, m_2 -> m_{l+1}, and x -> x_l, but with:
+
+        psi_n(m_1 x) -> U_n^(l), V_n^(l)
+        psi_n'(m_1 x) -> U_n^(l)', V_n^(l)',
+
+    at m_l x_l, where the change to U, U' is for A_n^(l+1) and the change to V,
+    V' is for B_n^(l+1). The difference arises because, for l > 1, the region
+    inside the boundary is a layer whose field contains chi_n as well as psi_n
+    (for the coated sphere, the region inside the single internal boundary is
+    the core, whose field does not include the diverging chi_n). In the second
+    and fourth of eqs. 8.1, d_n psi_n(m_1 x) and d_n psi_n'(m_1 x) are then
+    replaced by g_n^(l) U_n^(l)(m_l x_l) and g_n^(l) U_n^(l)'(m_l x_l):
+
+        m_l [g_n^(l+1) psi_n'(m_{l+1} x_l) - w_n^(l+1) chi_n'(m_{l+1} x_l)]
+            = m_{l+1} g_n^(l) U_n^(l)'(m_l x_l),
+        g_n^(l+1) psi_n(m_{l+1} x_l) - w_n^(l+1) chi_n(m_{l+1} x_l)
+            = g_n^(l) U_n^(l)(m_l x_l).
+
+    Dividing both equations by g_n^(l+1) and eliminating g_n^(l)/g_n^(l+1), as
+    for the coated sphere, gives the expression for A_n^(l+1). Likewise, in
+    the first and third of eqs. 8.1, c_n psi_n(m_1 x) and c_n psi_n'(m_1 x) are
+    replaced by f_n^(l) V_n^(l)(m_l x_l) and f_n^(l) V_n^(l)'(m_l x_l), and
+    eliminating f_n^(l)/f_n^(l+1) gives the expression for B_n^(l+1). With
+    A_n^(1) = B_n^(1) = 0, U_n^(1) = V_n^(1) = psi_n, so that for a coated
+    sphere (L = 2), the result is B&H eq. 8.2. For a homogeneous sphere
+    (L = 1), there are no expressions for A_n^(l+1) and B_n^(l+1), and the
+    expressions for a_n and b_n reduce to B&H eqs. 4.56 and 4.57.
+
+    Because the expressions for a_n and b_n are also the expressions for
+    A_n^(l+1) and B_n^(l+1) with l = L, m_{L+1} = 1, and xi_n in place of
+    chi_n, we calculate all of them in one loop over the boundaries.
+
+    When A_n^(l+1) or B_n^(l+1) (or a_n or b_n) is much smaller than
+    psi_n/chi_n (or psi_n/xi_n) at the boundary, its numerator is a small
+    difference of large terms, and digits are lost. This happens, for example,
+    at high orders when the outer layer is index-matched to the medium. The
+    working precision must be high enough to absorb this loss, which can be
+    checked by repeating the calculation at higher precision.  Claude did this
+    for the tests and set the precision accordingly.
+
+    m and x should be lists of mpmath float or complex, one element per layer,
+    innermost first, where x_l is k times the outer radius of layer l.
+
+    """
+    a = []
+    b = []
+    for n in range(1, nstop + 1):
+        # functions of z for order n, so that they can be passed to
+        # mpmath.diff()
+        def psi(z):
+            return riccati_psi(z, n)
+
+        def xi(z):
+            return riccati_xi(z, n)
+
+        def chi(z):
+            return riccati_chi(z, n)
+
+        # A_n^(1) = B_n^(1) = 0 in the core
+        A = 0
+        B = 0
+        # loop over boundaries, replacing A and B at each one; after the
+        # outer surface, they are a_n and b_n
+        for l in range(len(m)):  # noqa: E741
+            if l < len(m) - 1:
+                m_out = m[l+1]
+                second_kind = chi
+            else:
+                # outside the sphere, m_{L+1} = 1 and xi_n replaces chi_n
+                m_out = 1
+                second_kind = xi
+            z_in = m[l]*x[l]
+            z_out = m_out*x[l]
+            # derivatives calculated by mpmath.diff() as in scatcoeffs()
+            U = psi(z_in) - A*chi(z_in)
+            dU = mpmath.diff(psi, z_in) - A*mpmath.diff(chi, z_in)
+            V = psi(z_in) - B*chi(z_in)
+            dV = mpmath.diff(psi, z_in) - B*mpmath.diff(chi, z_in)
+            A = ((m_out*psi(z_out)*dU - m[l]*mpmath.diff(psi, z_out)*U) /
+                 (m_out*second_kind(z_out)*dU
+                  - m[l]*mpmath.diff(second_kind, z_out)*U))
+            B = ((m_out*mpmath.diff(psi, z_out)*V - m[l]*psi(z_out)*dV) /
+                 (m_out*mpmath.diff(second_kind, z_out)*V
+                  - m[l]*second_kind(z_out)*dV))
+        a.append(A)
+        b.append(B)
     return a, b
 
 

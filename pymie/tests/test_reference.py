@@ -379,3 +379,114 @@ def test_amplitude_scattering_matrix_small_x(m, theta):
         S2_expected = mpmath.mpf(3)/2 * a_1 * mpmath.cos(theta)
     assert_allclose(complex(S1), complex(S1_expected), rtol=1e-12)
     assert_allclose(complex(S2), complex(S2_expected), rtol=1e-12)
+
+
+class TestScatcoeffsLayered:
+    """Tests of the scattering coefficients for layered spheres in limits where
+    they reduce to those of a homogeneous sphere, and in the Rayleigh limit.
+
+    """
+    def test_index_matched(self):
+        """Test that scattering coefficients go to zero when every layer is
+        index-matched to the medium
+
+        """
+        with mpmath.workdps(30):
+            # three layers, all with m=1
+            m = [mpmath.mpf(1)]*3
+            x = [mpmath.mpf(3), mpmath.mpf(6), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+        assert_allclose(np.array(a, dtype=complex), 0, atol=1e-14)
+        assert_allclose(np.array(b, dtype=complex), 0, atol=1e-14)
+
+    @pytest.mark.parametrize("m_layer", [1.5, 1.5 + 0.1j])
+    def test_shell_matched_to_core(self, m_layer):
+        """Test that a sphere whose layers all have the same index has the
+        same coefficients as a homogeneous sphere of the outer size
+
+        """
+        with mpmath.workdps(30):
+            # three layers, all same index
+            m = [mpmath.mpmathify(m_layer)]*3
+            x = [mpmath.mpf(3), mpmath.mpf(6), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+            a_homog, b_homog = mie_reference.scatcoeffs(m[-1], x[-1], NSTOP)
+        assert_allclose(np.array(a, dtype=complex),
+                        np.array(a_homog, dtype=complex), rtol=1e-14)
+        assert_allclose(np.array(b, dtype=complex),
+                        np.array(b_homog, dtype=complex), rtol=1e-14)
+
+    @pytest.mark.parametrize("m_core", [1.5, 1.5 + 0.1j])
+    def test_shell_matched_to_medium(self, m_core):
+        """Test that a shell index-matched to the medium does not change the
+        coefficients of the core, since the coefficients are defined with
+        respect to the center of the sphere. We raise the working precision
+        because the coefficients at high orders are much smaller than
+        psi_n/xi_n at the outer surface, so that the reference implementation
+        loses digits (see the docstring of scatcoeffs_layered()). Claude tested
+        at different precisions and found that 30 digits were not enough and 50
+        were.
+
+        """
+        with mpmath.workdps(50):
+            # core with index-matched shell has m = [m_core, 1]
+            m = [mpmath.mpmathify(m_core), mpmath.mpf(1)]
+            x = [mpmath.mpf(5), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+            # homogeneous sphere calculation uses only values for core
+            a_homog, b_homog = mie_reference.scatcoeffs(m[0], x[0], NSTOP)
+        assert_allclose(np.array(a, dtype=complex),
+                        np.array(a_homog, dtype=complex), rtol=1e-14)
+        assert_allclose(np.array(b, dtype=complex),
+                        np.array(b_homog, dtype=complex), rtol=1e-14)
+
+    def test_no_absorption(self):
+        """Test that scattering coefficients obey the relations
+            Re(a_n) = |a_n|^2
+            Re(b_n) = |b_n|^2
+        when no layer absorbs (see test_scatcoeffs_no_absorption())
+
+        """
+        with mpmath.workdps(30):
+            # three-layer particle, with real m for each layer
+            m = [mpmath.mpf(1.2), mpmath.mpf(1.5), mpmath.mpf(1.33)]
+            x = [mpmath.mpf(3), mpmath.mpf(8), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+        a = np.array(a, dtype=complex)
+        b = np.array(b, dtype=complex)
+        assert_allclose(np.real(a), np.abs(a)**2, rtol=1e-14)
+        assert_allclose(np.real(b), np.abs(b)**2, rtol=1e-14)
+
+    @pytest.mark.parametrize("m_core, m_shell",
+                             [(1.5, 1.2), (1.5 + 0.1j, 0.5 + 2j)])
+    def test_small_x(self, m_core, m_shell):
+        """Test that a_1 for a coated sphere reduces to the Rayleigh result in
+        the limit of small x. From B&H eq. 5.36, the polarizability of a coated
+        sphere with outer radius b, relative to 4 pi b^3, is
+
+                    (e2 - 1)(e1 + 2e2) + f (e1 - e2)(1 + 2e2)
+            alpha = -------------------------------------------,
+                    (e2 + 2)(e1 + 2e2) + f (2e2 - 2)(e1 - e2)
+
+        where e1 and e2 are the relative permittivities of the core and shell
+        and f is the volume fraction of the core. Then, as in
+        test_scatcoeffs_small_x(),
+
+            a_1 = -i 2x^3/3 alpha
+
+        """
+        with mpmath.workdps(30):
+            m1 = mpmath.mpmathify(m_core)
+            m2 = mpmath.mpmathify(m_shell)
+            # both core and shell must be much smaller than the wavelength
+            x = [mpmath.mpf(5e-8), mpmath.mpf(1e-7)]
+            a, _ = mie_reference.scatcoeffs_layered([m1, m2], x, 1)
+            e1, e2 = m1**2, m2**2
+            f = (x[0]/x[1])**3
+            alpha = (((e2 - 1)*(e1 + 2*e2) + f*(e1 - e2)*(1 + 2*e2)) /
+                     ((e2 + 2)*(e1 + 2*e2) + f*(2*e2 - 2)*(e1 - e2)))
+            a1_expected = -1j * 2 * x[1]**3 / 3 * alpha
+        # We expect some departures from dipole scattering due to finite size
+        # of particle. The first correction to the Rayleigh result is of
+        # relative order x^2 = 1e-14.  We set rtol=1e-12, 100 times higher.
+        assert_allclose(complex(a[0]), complex(a1_expected), rtol=1e-12)
