@@ -97,8 +97,6 @@ class TestMultilayerEquivalence():
         assert_allclose(form_factor_multi, form_factor, rtol=0,
                         atol=1e-13*np.max(form_factor))
 
-    @pytest.mark.xfail(strict=True, reason="Q_0^l loses precision near "
-                       "multiples of pi")
     @pytest.mark.parametrize("x", [[2.0, 10*np.pi], [np.pi, 5.0]],
                              ids=["shell at 10 pi", "core at pi"])
     def test_index_matched_shell_at_multiple_of_pi(self, x):

@@ -572,7 +572,7 @@ def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
 
 def Qratio(z1, z2, nstop, ratios1, ratios2):
     """Calculate the ratio Q_n^l of Riccati-Bessel functions (defined in Yang
-    eq. 23) by upward recurrence (Yang eq. 33) [1]_.
+    eq. 23) by upward recurrence [1]_.
 
     Parameters
     ----------
@@ -593,31 +593,54 @@ def Qratio(z1, z2, nstop, ratios1, ratios2):
 
     Notes
     -----
-    Because each Q_n^l is Q_{n-1}^l times a factor that does not depend on Q,
-    the recurrence is a running product, which we calculate with np.cumprod
-    rather than a loop over order.
+    Q_n^l is the ratio of psi_n/xi_n at the inner boundary of layer l to
+    psi_n/xi_n at its outer boundary:
 
-    Yang eq. 33 writes the factor Q_n^l/Q_{n-1}^l in terms of the logarithmic
-    derivatives, using psi_{n-1}/psi_n = D_n^1 + n/z and xi_{n-1}/xi_n = D_n^3
-    + n/z. At small |z|, D_n^3 is close to -n/z, so D_n^3 + n/z, which is of
-    order z, is a difference of nearly equal terms, and its relative error is
-    larger than that of D_n^3 by a factor of about n(2n-1)/|z|^2 (about 2e4, or
-    four digits, for n = 1 at |z| = 0.007, according to Claude). We instead
-    calculate the factor from the ratios returned by `riccati_ratios()`:
+        Q_n^l = [psi_n(z1)/xi_n(z1)] / [psi_n(z2)/xi_n(z2)].
 
-        Q_n^l/Q_{n-1}^l = [psi_n(z1)/psi_{n-1}(z1)] [xi_n(z2)/xi_{n-1}(z2)]
-                        / ([psi_n(z2)/psi_{n-1}(z2)] [xi_n(z1)/xi_{n-1}(z1)]),
+    It is used only in calculating the scattering coefficients of multilayer
+    spheres (`mie._multilayer_h()`), through H_n^a and H_n^b (Yang eqs. 24 and
+    25). As Yang notes, calculating Q_n^l by recurrence, rather than from
+    psi_n and xi_n themselves, avoids "the numerical difficulties in earlier
+    methods that were due to the subtraction of nearly equal terms, leaving a
+    small residual."
 
-    which follows from the definition of Q_n^l (Yang eq. 23).
+    Like Yang, we calculate Q_n^l by upward recurrence, but we write both the
+    factor Q_n^l/Q_{n-1}^l and the starting value Q_0^l in terms of the ratios
+    returned by `riccati_ratios()`. From the definition of Q_n^l,
 
-    This function is used only in calculating the scattering coefficients of
-    multilayer spheres (`mie._multilayer_h()`). In Yang's algorithm, the
-    functions H_n^a and H_n^b in each layer (Yang eqs. 24 and 25) depend on
-    Q_n^l, the ratio of psi_n/xi_n at the inner boundary of layer l to
-    psi_n/xi_n at its outer boundary. As Yang notes, calculating Q_n^l by
-    recurrence, rather than from psi_n and xi_n themselves, avoids "the
-    numerical difficulties in earlier methods that were due to the subtraction
-    of nearly equal terms, leaving a small residual."
+        Q_n^l/Q_{n-1}^l = [psi_n/psi_{n-1}](z1) [xi_n/xi_{n-1}](z2)
+                        / ([psi_n/psi_{n-1}](z2) [xi_n/xi_{n-1}](z1)).
+
+    Because this factor does not depend on Q, the recurrence is a running
+    product, which we calculate with np.cumprod. Yang eq. 33 instead writes
+    the factor in terms of D_n^1 and D_n^3, using xi_{n-1}/xi_n = D_n^3 + n/z.
+    This sum loses precision at small |z|, where D_n^3 is close to -n/z.
+
+    For Q_0^l, we use psi_0 = sin z, psi_1 = sin(z)/z - cos z, xi_0 = -i
+    exp(iz), and xi_1 = (1/z - i) xi_0, so that
+
+        xi_1/xi_0 - psi_1/psi_0 = (1/z - i) - (1/z - cot z)
+                                = cot z - i
+                                = exp(-iz)/sin z.
+
+    Then
+
+        psi_0/xi_0 = i sin(z) exp(-iz)
+                   = i exp(-2iz) / (xi_1/xi_0 - psi_1/psi_0),
+
+    and
+
+        Q_0^l = exp[-2i(z1 - z2)] [xi_1/xi_0 - psi_1/psi_0](z2)
+                / [xi_1/xi_0 - psi_1/psi_0](z1).
+
+    With z = a + ib and b >= 0, the differences do not lose precision, because
+    |exp(-iz)/sin z| = exp(b)/|sin z| >= exp(b)/cosh b >= 1. Yang eq. 34 is
+    equivalent but loses precision when z1 or z2 is real and near a multiple
+    of pi, where sin z vanishes. There, psi_1/psi_0 is large and has a
+    relative error of about eps/delta, where delta is the distance to the
+    multiple of pi. Calculating Q_0^l from the same ratio makes this error
+    cancel in Q_1^l = Q_0^l (Q_1^l/Q_0^l).
 
     References
     ----------
@@ -628,11 +651,10 @@ def Qratio(z1, z2, nstop, ratios1, ratios2):
     psi_ratio1, xi_ratio1 = ratios1
     psi_ratio2, xi_ratio2 = ratios2
 
-    # Q_0^l (Yang eq. 34), where z = a + ib
-    a1, b1 = z1.real, z1.imag
-    a2, b2 = z2.real, z2.imag
-    q0 = (np.exp(-2.*(b2 - b1)) * (np.exp(-2j*a1) - np.exp(-2*b1))
-          / (np.exp(-2j*a2) - np.exp(-2*b2)))
+    # Q_0^l from the ratios at order 0 (see Notes)
+    q0 = (np.exp(-2j*(z1 - z2))
+          * (xi_ratio2[..., 0] - psi_ratio2[..., 0])
+          / (xi_ratio1[..., 0] - psi_ratio1[..., 0]))
 
     # ratios Q_n^l/Q_{n-1}^l for n = 1, ..., nstop (see Notes), from the
     # ratios of Riccati-Bessel functions for orders n-1 = 0, ..., nstop-1;
@@ -640,8 +662,8 @@ def Qratio(z1, z2, nstop, ratios1, ratios2):
     ratio = (psi_ratio1[..., :-1] * xi_ratio2[..., :-1]
              / (psi_ratio2[..., :-1] * xi_ratio1[..., :-1]))
 
-    # vectorized upward recurrence (Yang eq. 33) using np.cumprod. Add order
-    # axis to q0, giving shape (..., num_layers, 1)
+    # vectorized upward recurrence using np.cumprod. Add order axis to q0,
+    # giving shape (..., num_layers, 1)
     q0 = q0[..., np.newaxis]
     return np.concatenate((q0, q0 * np.cumprod(ratio, axis=-1)), axis=-1)
 
