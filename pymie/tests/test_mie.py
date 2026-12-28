@@ -124,15 +124,17 @@ def test_optical_theorem(m, x):
     assert_allclose(qext, qext_optical_theorem, rtol=1e-12)
 
 
-@pytest.mark.parametrize("m, x", [([1.5], [x])
-                                  for x in [10.0, 0.1, 1e-3, 1e-5]])
+@pytest.mark.parametrize("m, x",
+                         [([1.5], [x]) for x in [10.0, 0.1, 1e-3, 1e-5]]
+                         + [([1.59, 1.33], [x/2, x])
+                            for x in [10.0, 0.1, 1e-3, 1e-5]])
 def test_lossless_extinction_equals_scattering(m, x):
     """Test that the extinction efficiency equals the scattering efficiency for
-    a nonabsorbing sphere. At small x, the absorption that even a small
-    imaginary part of the index would cause is large compared to the
-    scattering. This test checks that rounding errors do not act like an
+    a nonabsorbing sphere, homogeneous or layered. At small x, the absorption
+    that even a small imaginary part of the index would cause is large compared
+    to the scattering. This test checks that rounding errors do not act like an
     imaginary part of the index (see the docstring of
-    mie_specfuncs.riccati_psi_xi()).
+    mie_specfuncs.riccati_psi_xi() and the Notes of mie._scatcoeffs()).
 
     """
     m = np.array([m])

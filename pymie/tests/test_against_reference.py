@@ -125,25 +125,6 @@ def particle_id(particle):
     return f"m={','.join(particle['m'])};x={','.join(particle['x'])}"
 
 
-# IDs of layered spheres at small x, for which pymie's multilayer calculation
-# of the scattering coefficients loses precision
-SMALL_X_LAYERED = ["m=1.59,1.33;x=0.005,0.01"]
-
-
-def particle_params(xfail_ids):
-    """Returns the stored particles as pytest parameters, with those whose IDs
-    are in xfail_ids marked as strict xfails.
-
-    """
-    xfail = pytest.mark.xfail(strict=True,
-                              reason="pymie loses precision for layered "
-                              "spheres at small x")
-    return [pytest.param(particle, id=particle_id(particle),
-                         marks=xfail if particle_id(particle) in xfail_ids
-                         else ())
-            for particle in REFERENCE_VALUES["particles"]]
-
-
 @pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
                          ids=particle_id)
 def test_scatcoeffs_match_reference(particle):
@@ -184,7 +165,8 @@ def test_internal_coeffs_match_reference(particle):
     assert_allclose(d_pymie, d, rtol=1e-12)
 
 
-@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
+@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
+                         ids=particle_id)
 def test_efficiencies_match_reference(particle):
     """Tests that pymie's scattering efficiencies (including asymmetry
     parameter) match the stored values from the mpmath reference

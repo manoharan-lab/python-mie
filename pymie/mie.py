@@ -823,6 +823,15 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     R_n^b = (n+1)/(mx) - H_n^b by recurrence over layers, also without
     subtraction (see the Notes there).
 
+    If no layer absorbs, H_n^a and G_n are real, but `_multilayer_h()`
+    calculates them from complex quantities such as xi_n and Q_n^l, so they
+    have imaginary parts of relative size of order eps from rounding. Because
+    these act like absorption, as described in the docstring of
+    `mie_specfuncs.riccati_psi_xi()`, we set them to zero when no layer
+    absorbs. The condition is Im(m_l x_l) = 0 for every layer, because m_l x_l
+    is the vacuum wavenumber times the index of layer l times its radius,
+    whereas m_l itself is complex if the medium absorbs.
+
     References
     ----------
     [1] W. Yang, "Improved recursive algorithm for light scattering by a
@@ -858,6 +867,13 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         # of `_multilayer_h()`)
         ha, rb = _multilayer_h(m, x, nstop, eps1, eps2)
         gn = m[..., -1:]*rb[..., 1:]
+
+        # Remove the small imaginary parts that H_n^a and G_n acquire from
+        # rounding, if no layer absorbs. In that case, H_n^a and G_n should be
+        # purely real (see Notes).
+        lossless = np.all(np.imag(m*x) == 0, axis=-1, keepdims=True)
+        ha = np.where(lossless, np.real(ha), ha)
+        gn = np.where(lossless, np.real(gn), gn)
 
     # index and size parameter of the outer layer, keeping the layer axis for
     # broadcasting against the order axis
