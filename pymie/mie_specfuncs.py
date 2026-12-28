@@ -77,8 +77,13 @@ def riccati_psi_xi(x, nstop):
 
         r_n = psi_n/psi_{n-1} = 1 / ((2n+1)/x - r_{n+1}),
 
-    starting from r = 0 at an order well above nstop and |x|.  We recover psi_n
-    using the relationship
+    starting from
+
+        r_{nstop+1} = 1/(D_{nstop+1}(x) + (nstop+1)/x),
+
+    where D_n = psi_n'/psi_n is calculated from Lentz's continued fraction [3]_
+    (see `lentz_dn1()` and `riccati_ratios()`). We recover psi_n using the
+    relationship
 
         psi_{n-1} = -i / (xi_n - r_n xi_{n-1})
 
@@ -143,6 +148,10 @@ def riccati_psi_xi(x, nstop):
     and Fast, Vector-speed Computer Codes." NCAR Technical Note
     NCAR/TN-140+STR (1979)
 
+    [3] W. J. Lentz, "Generating Bessel functions in Mie scattering
+    calculations using continued fractions," Applied Optics 15(3), 668-671
+    (1976).
+
     """
     x = np.atleast_1d(x)
     abs_x = np.abs(x)
@@ -180,24 +189,13 @@ def riccati_psi_xi(x, nstop):
         for n in range(1, n_up):
             psi_up[..., n+1] = (2*n + 1)/x * psi_up[..., n] - psi_up[..., n-1]
 
-    # r_n = psi_n/psi_{n-1} for n = 1, ..., nstop+1 by downward recurrence.
-    # The starting order must be well above both nstop and |x| so that error
-    # from starting at r = 0 decays before reaching nstop.  Each element of x
-    # starts at its own order, so that results for an element don't depend on
-    # the other elements.
-    ratio = np.zeros(x.shape, dtype=real_or_complex)
+    # r_n = psi_n/psi_{n-1} for n = 1, ..., nstop+1 by downward recurrence,
+    # starting from r_{nstop+1} = 1/(D_{nstop+1} + (nstop+1)/x), with D_n from
+    # Lentz's continued fraction (see docstring)
     r = np.empty(x.shape + (nstop + 2,), dtype=real_or_complex)
-    # BHMIE downward recurrence uses max(nstop, |x|) + 15 terms. We include
-    # more terms using a scaling factor determined empirically by Claude
-    n_start = np.floor(np.maximum(nstop, abs_x) + 15 + 4*abs_x**(1/3))
-    # warmup phase: from n_start to nstop+2; these values are not saved
-    for n in range(int(n_start.max()), nstop + 1, -1):
-        # np.where is needed because n_start varies with x
-        ratio = np.where(n <= n_start, 1 / ((2*n + 1)/x - ratio), 0)
-    # store ratios for n = nstop + 1 to n = 1 (n_start > nstop+1 always)
-    for n in range(nstop + 1, 0, -1):
-        ratio = 1 / ((2*n + 1)/x - ratio)
-        r[..., n] = ratio
+    r[..., nstop+1] = 1/(lentz_dn1(x, nstop + 1) + (nstop + 1)/x)
+    for n in range(nstop, 0, -1):
+        r[..., n] = 1/((2*n + 1)/x - r[..., n+1])
 
     # recover psi_n for n = 0, ..., nstop from the Wronskian-based relation.
     # Where xi_{n+1} is not finite, |psi_n| is below about 1e-308 (see
@@ -250,7 +248,8 @@ def lentz_dn1(z, n, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
 
     This function is used to seed the down-recursion algorithm in
     `dn_1_down()`, which calculates the other logarithmic derivatives needed to
-    calculate the Mie coefficients.
+    calculate the Mie coefficients, and the downward recurrence for psi_n in
+    `riccati_psi_xi()`.
 
     Notes
     -----
