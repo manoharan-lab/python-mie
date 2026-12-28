@@ -360,14 +360,132 @@ def dn_1_down(z, nmx, nstop, start_val):
     return dn[..., 0:nstop+1]
 
 
+def riccati_ratios(z, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
+    """Calculate the ratios psi_{n+1}(z)/psi_n(z) and xi_{n+1}(z)/xi_n(z) of
+    the Riccati-Bessel functions for n = 0, ..., nstop.
+
+    We calculate the ratio for psi_n from the logarithmic derivative D_n(z) =
+    psi_n'(z)/psi_n(z), which we calculate by downward recurrence
+    (`dn_1_down()`), seeded by `lentz_dn1()`. From the definition of D_n and
+    the relation psi_n'(z) = psi_{n-1}(z) - n psi_n(z)/z, which follows from
+    the recurrence and derivative relations (B&H eqs. 4.11 and 4.12),
+    D_n(z) = psi_{n-1}(z)/psi_n(z) - n/z, so that
+
+        psi_{n+1}(z)/psi_n(z) = 1/(D_{n+1}(z) + (n+1)/z).
+
+    This is the identity A_n = r_n - n/z of Du [1]_ (page 1952, below eq. 6),
+    with A_n = D_n and r_n = psi_{n-1}/psi_n. We calculate the ratio for xi_n
+    by upward recurrence, which follows from the recurrence relation (B&H eq.
+    4.11)
+
+        xi_{n+1}(z)/xi_n(z) = (2n+1)/z - xi_{n-1}(z)/xi_n(z),
+
+    starting from xi_1(z)/xi_0(z) = 1/z - i, since xi_0(z) = -i exp(iz) and
+    xi_1(z) = -i exp(iz)/z - exp(iz).
+
+    Parameters
+    ----------
+    z : array-like
+        argument of the Riccati-Bessel functions, converted to complex
+    nstop : integer
+        maximum order
+    eps1 : float
+        underflow criterion for Lentz continued fraction for D_n
+    eps2 : float
+        convergence criterion for Lentz continued fraction for D_n
+
+    Returns
+    -------
+    psi_ratio, xi_ratio : ndarray (complex), each with [shape of z] +
+    (nstop+1,)
+        values of psi_{n+1}(z)/psi_n(z) and xi_{n+1}(z)/xi_n(z) for n = 0, ...,
+        nstop
+
+    Notes
+    -----
+    Ratios of Riccati-Bessel functions are used in many Mie algorithms,
+    including those of Du [1]_, Cachorro and Salcedo [2]_, and Yang [3]_.
+
+    Our ratio psi_{n+1}/psi_n is the reciprocal of Du's r_{n+1} =
+    psi_n/psi_{n+1}. We calculate it from D_n, which we calculate by downward
+    recurrence. Cachorro and Salcedo also use downward recurrence for this
+    ratio, whereas Du chooses between upward and downward recurrence by
+    estimating the number of significant digits lost.
+
+    We calculate xi_{n+1}/xi_n by upward recurrence. Cachorro and Salcedo
+    instead calculate xi_n itself by upward recurrence, but at high orders xi_n
+    grows as (2n-1)!!/|z|^n and can overflow, whereas the ratio grows only as
+    (2n+1)/|z|. For real z, upward recurrence for xi_n is stable (Wiscombe
+    [4]_, as cited by Du [1]_). Mackowski, Altenkirch, and Menguc [5]_ report
+    that upward recurrence for D_n^3, which is equivalent to our recurrence for
+    xi_{n+1}/xi_n, can become unstable "for relatively small Im(z)". We find no
+    instability for Im z >= 0: compared to the mpmath reference implementation,
+    the relative error in xi_{n+1}/xi_n is below 3e-15 for |z| up to 1000 and
+    Im z up to 300 (as checked by Claude), and the extinction and scattering
+    efficiencies of large nonabsorbing layered spheres (x up to 1000), which
+    Yang uses as a test of D_n^3, agree to about 1e-13. For Im z < 0, the
+    relative error grows as about eps exp(2|Im z|), where eps is the machine
+    precision: about 1e-12 at Im z = -5 and 1e-8 at Im z = -10. In pymie, z is
+    the vacuum wavenumber times the complex index times a radius, so Im z >= 0
+    for any material without gain.
+
+    Neither recurrence involves a difference of nearly equal terms, so both
+    ratios are accurate to near machine precision, including at small |z|.
+    Calculating the ratios from the logarithmic derivatives as (n+1)/z -
+    D_n(z) would lose precision at small |z|, because D_n(z) is close to
+    (n+1)/z for psi_n and to -n/z for xi_n.
+
+    References
+    ----------
+    [1] H. Du, "Mie-scattering calculation," Applied Optics 43, 1951-1956
+    (2004).
+
+    [2] V. E. Cachorro and L. L. Salcedo, "New improvements for Mie
+    scattering calculations," J. Electromagn. Waves Appl. 5, 913-926 (1991).
+
+    [3] W. Yang, "Improved recursive algorithm for light scattering by a
+    multilayered sphere," Applied Optics 42, 1710-1720 (2003).
+
+    [4] W. J. Wiscombe, "Mie scattering calculations: advances in technique
+    and fast, vector-speed computer codes," NCAR Technical Note
+    NCAR/TN-140+STR (1979, revised 1996).
+
+    [5] D. W. Mackowski, R. A. Altenkirch, and M. P. Menguc, "Internal
+    absorption cross sections in a stratified sphere," Applied Optics 29,
+    1551-1559 (1990).
+
+    """
+    z = np.atleast_1d(z).astype(complex)
+
+    # D_n for n = 0, ..., nstop+1
+    dn = dn_1_down(z, nstop + 2, nstop + 1,
+                   lentz_dn1(z, nstop + 2, eps1, eps2))
+    # (n+1)/z for n = 0, ..., nstop, with an order axis
+    n_plus_1_over_z = np.arange(1, nstop + 2) / z[..., np.newaxis]
+    psi_ratio = 1/(dn[..., 1:] + n_plus_1_over_z)
+
+    xi_ratio = np.empty(z.shape + (nstop+1,), dtype=complex)
+    xi_ratio[..., 0] = 1/z - 1j
+    for n in range(1, nstop+1):
+        xi_ratio[..., n] = (2*n + 1)/z - 1/xi_ratio[..., n-1]
+
+    return psi_ratio, xi_ratio
+
+
 def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
     """Calculate logarithmic derivatives D_n^1(z) and D_n^3(z) of the
-    Riccati-Bessel functions psi_n(z) and xi_n(z) for n = 0, ..., nstop,
-    following Mackowski, Altenkirch, Menguc [1]_.
+    Riccati-Bessel functions psi_n(z) and xi_n(z) for n = 0, ..., nstop.
 
-    We calculate D_n^1 by downward recurrence (Mackowski eq. 62), seeded by
-    `lentz_dn1()`, and D_n^3 by upward recurrence together with the product
-    (psi_n xi_n) (Mackowski eqs. 63 and 64).
+    We calculate both D_n^1 and D_n^3 from ratios of Riccati-Bessel functions.
+    From the definition of the logarithmic derivative, D_n(z) = f_n'(z)/f_n(z),
+    where f_n is psi_n or xi_n, and the relation f_n'(z) = (n+1) f_n(z)/z -
+    f_{n+1}(z), which follows from the recurrence and derivative relations (B&H
+    eqs. 4.11 and 4.12),
+
+        D_n(z) = (n+1)/z - f_{n+1}(z)/f_n(z),
+
+    where the ratios are calculated by `riccati_ratios()`. See the docstring of
+    that function for comments on stability.
 
     Parameters
     ----------
@@ -390,6 +508,18 @@ def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
     Riccati-Bessel conventions follow Bohren & Huffman.  Function is vectorized
     across z but requires loops over order.
 
+    Im z should not be less than about -5 (see `riccati_ratios()`).
+
+    Yang [1]_ (eqs. 31 and 32) calculates D_n^3 from the running product for
+    psi_n xi_n of Mackowski, Altenkirch, and Menguc [2]_ (eqs. 63 and 64).
+    We do not use it, because the factors in that product, such as n/z -
+    D_{n-1}^1(z) = psi_n(z)/psi_{n-1}(z), are differences of nearly equal
+    terms at small |z| and near zeros of psi_n, so that D_n^3 loses precision
+    there. Compared to the mpmath reference implementation, the relative error
+    in D_n^3 from the running product is up to about 7e-11 at z = 0.007 and
+    1e-11 at z = 1000, which limits the precision of multilayer scattering
+    coefficients at small x and of internal coefficients at large x.
+
     This function is used to calculate the scattering coefficients of
     multilayer spheres (`mie._multilayer_h()`) and the internal-field
     coefficients of homogeneous spheres (`mie._internal_coeffs()`), which are
@@ -400,31 +530,18 @@ def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
 
     References
     ----------
-    [1] D. W. Mackowski, R. A. Altenkirch, M.P. Menguc, "Internal absorption
+    [1] W. Yang, "Improved recursive algorithm for light scattering by a
+    multilayered sphere," Applied Optics 42, 1710-1720 (2003).
+
+    [2] D. W. Mackowski, R. A. Altenkirch, M.P. Menguc, "Internal absorption
     cross sections in a stratified sphere," Applied Optics, 29(10):1551-1559
     (1990).
 
     """
     z = np.atleast_1d(z).astype(complex)
-
-    # calculate D_n^1 (based on psi) by downward recurrence (Mackowski eq. 62)
-    dn1 = dn_1_down(z, nstop + 1, nstop, lentz_dn1(z, nstop + 1, eps1, eps2))
-
-    # calculate D_n^3 (based on xi) by upward recurrence (Mackowski eqs. 63 and
-    # 64)
-    dn3 = np.empty(z.shape + (nstop+1,), dtype=complex)
-    psixi = np.empty(z.shape + (nstop+1,), dtype=complex)
-    dn3[..., 0] = 1.j
-    psixi[..., 0] = -1j * np.exp(1.j*z) * np.sin(z)
-    for n in range(1, nstop+1):
-        n_over_z = n/z
-        # Mackowski eq. 63
-        psixi[..., n] = (psixi[..., n-1] * (n_over_z - dn1[..., n-1])
-                         * (n_over_z - dn3[..., n-1]))
-        # Mackowski eq. 64
-        dn3[..., n] = dn1[..., n] + 1j/psixi[..., n]
-
-    return dn1, dn3
+    psi_ratio, xi_ratio = riccati_ratios(z, nstop, eps1, eps2)
+    n_plus_1_over_z = np.arange(1, nstop + 2) / z[..., np.newaxis]
+    return n_plus_1_over_z - psi_ratio, n_plus_1_over_z - xi_ratio
 
 
 def Qratio(z1, z2, nstop, dns1, dns2):

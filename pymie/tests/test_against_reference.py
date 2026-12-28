@@ -83,6 +83,40 @@ def test_riccati_psi_xi_matches_reference(values):
     assert_allclose(xi_pymie, xi, rtol=1e-12)
 
 
+@pytest.mark.parametrize("values", REFERENCE_VALUES["riccati"],
+                         ids=lambda values: (f"z={values['z']};"
+                                             f"nstop={values['nstop']}"))
+def test_riccati_ratios_match_reference(values):
+    """Tests that pymie's ratios psi_{n+1}/psi_n and xi_{n+1}/xi_n of
+    Riccati-Bessel functions match ratios of the stored values from the
+    reference (mpmath) implementation.
+
+    """
+    z = ast.literal_eval(values["z"])
+    psi = to_array(values["psi"])
+    xi = to_array(values["xi"])
+    nstop = values["nstop"] - 1
+    psi_ratio, xi_ratio = mie_specfuncs.riccati_ratios(z, nstop)
+
+    # Near a zero of psi_n in the oscillatory region (n <= |z|), the ratio
+    # psi_{n+1}/psi_n is large and has a large relative error, because its
+    # reciprocal, D_{n+1} + (n+1)/z, is small and has an absolute error of
+    # order eps times D_{n+1}. Where the ratio is used, its reciprocal enters
+    # the calculation, so we compare psi_{n+1} divided by the ratio to psi_n.
+    # In the oscillatory region, the downward recurrence for D_n uses n/z, and
+    # rounding n/z is equivalent to perturbing z by a relative amount of order
+    # eps. Because |psi_n'| is of order 1 there, psi_n can change by an amount
+    # of order eps |z|, so the absolute tolerance is proportional to |z|.
+    n = np.arange(nstop + 1)
+    oscillatory = n <= abs(z)
+    assert_allclose((psi[1:]/psi_ratio[0])[oscillatory],
+                    psi[:-1][oscillatory], rtol=1e-12,
+                    atol=1e-13 + 1e-14*abs(z))
+    assert_allclose((psi[1:]/psi_ratio[0])[~oscillatory],
+                    psi[:-1][~oscillatory], rtol=1e-12)
+    assert_allclose(xi_ratio[0], xi[1:]/xi[:-1], rtol=1e-12)
+
+
 def particle_id(particle):
     """Generate an ID (for output by pytest) showing the layer values of m and
     x for the current test. Example: "m=1.5;x=10.0"
@@ -110,7 +144,8 @@ def particle_params(xfail_ids):
             for particle in REFERENCE_VALUES["particles"]]
 
 
-@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
+@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
+                         ids=particle_id)
 def test_scatcoeffs_match_reference(particle):
     """Tests that pymie's scattering coefficients match the stored values of
     the reference (mpmath) implementation.
@@ -144,13 +179,8 @@ def test_internal_coeffs_match_reference(particle):
     c = to_array(particle["c"])
     d = to_array(particle["d"])
     c_pymie, d_pymie = mie._internal_coeffs(m, x, particle["nstop"])[:, 0]
-    # Set tolerance to 1e-10 because pymie's D_n^3(x) is calculated from a
-    # running product for psi_n xi_n (Mackowski eqs. 63 and 64), which loses
-    # accuracy near zeros of psi_n for real x. Claude calculates a relative
-    # error in c_n and d_n of up to ~1e-11 for orders near x at x = 1000,
-    # whereas other orders agree to ~1e-13.
-    assert_allclose(c_pymie, c, rtol=1e-10)
-    assert_allclose(d_pymie, d, rtol=1e-10)
+    assert_allclose(c_pymie, c, rtol=1e-12)
+    assert_allclose(d_pymie, d, rtol=1e-12)
 
 
 @pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
@@ -196,7 +226,8 @@ def test_pis_and_taus_match_reference(values):
     assert_allclose(tau_pymie[0]/bound, tau/bound, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize("particle", particle_params(SMALL_X_LAYERED))
+@pytest.mark.parametrize("particle", REFERENCE_VALUES["particles"],
+                         ids=particle_id)
 def test_amplitude_scattering_matrix_matches_reference(particle):
     """Tests that pymie's scattering amplitude matrix elements S_1 and S_2
     match the stored values from the mpmath reference implementation.
