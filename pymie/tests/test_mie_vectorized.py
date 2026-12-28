@@ -324,9 +324,10 @@ class TestVectorizedSpecialFuncs():
                                        mie_specfuncs.lentz_dn1(z2, nmax + 1))
         output_vec = mie_specfuncs.R_psi(z1, z2, nmax, dnz1, dnz2)
 
-        # loop version of R_psi (from a previous version of pymie)
+        # loop version of the recurrence in R_psi (from a previous version of
+        # pymie), starting from the same psi_0(z1)/psi_0(z2)
         output = np.zeros(z1.shape + (nmax + 1,), dtype=complex)
-        output[..., 0] = np.sin(z1) / np.sin(z2)
+        output[..., 0] = output_vec[..., 0]
         for i in np.arange(1, nmax + 1):
             output[..., i] = output[..., i-1] * ((dnz2[..., i] + i / z2)
                                                  / (dnz1[..., i] + i / z1))

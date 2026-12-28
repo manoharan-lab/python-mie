@@ -258,13 +258,9 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
     pytest.param(1.5, 1.33 + 0.05j, 0.1, id="absorbing medium, small x"),
     pytest.param(1.5, 1.33 + 0.05j, 5.0, id="absorbing medium"),
     pytest.param(1.5, 1.33 + 0.05j, 50.0, id="absorbing medium, large x"),
-    pytest.param(1.5, 1.33 + 0.05j, np.pi/1.5, id="absorbing medium, mx = pi",
-                 marks=pytest.mark.xfail(strict=True, reason="R_psi loses "
-                                         "precision near multiples of pi")),
+    pytest.param(1.5, 1.33 + 0.05j, np.pi/1.5, id="absorbing medium, mx = pi"),
     pytest.param(1.5, 1.33 + 0.05j, 10*np.pi/1.5,
-                 id="absorbing medium, mx = 10 pi",
-                 marks=pytest.mark.xfail(strict=True, reason="R_psi loses "
-                                         "precision near multiples of pi"))])
+                 id="absorbing medium, mx = 10 pi")])
 def test_internal_coeffs_boundary_conditions(n_particle, n_medium, x_vacuum):
     """Tests that the internal and scattering coefficients satisfy the
     boundary conditions at the surface of the sphere (B&H eq. 4.51), written

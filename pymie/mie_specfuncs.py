@@ -695,6 +695,36 @@ def R_psi(z1, z2, nstop, dn1_z1, dn1_z2):
     running product, which we calculate with np.cumprod rather than a loop over
     order.
 
+    Mackowski starts the recurrence from psi_0(z1)/psi_0(z2) = sin(z1)/sin(z2).
+    Near a multiple of pi, where sin z vanishes, psi_1/psi_0 = 1/(D_1^1 + 1/z)
+    is large and has a relative error of about eps/delta, where delta is the
+    distance to the multiple of pi. This error cancels in psi_1(z1)/psi_1(z2)
+    only if psi_0 is calculated from the same ratio. As in `Qratio()`, we use
+    xi_1/xi_0 = 1/z - i and
+
+        xi_1/xi_0 - psi_1/psi_0 = cot z - i = exp(-iz)/sin z
+
+    to write
+
+        psi_0 = sin z = exp(-iz) / (1/z - i - psi_1/psi_0).
+
+    For Im z < 0 (a particle with gain), cot z approaches i, so the
+    denominator loses precision. There we use instead cot z + i = exp(iz)/sin
+    z, which gives
+
+        psi_0 = sin z = exp(iz) / (1/z + i - psi_1/psi_0).
+
+    With s = 1 for Im z >= 0 and s = -1 for Im z < 0, both forms are
+
+        psi_0 = exp(-isz) / (1/z - is - psi_1/psi_0),
+
+    and the denominator does not lose precision, because its magnitude is
+    exp(|Im z|)/|sin z| >= exp(|Im z|)/cosh(Im z) >= 1 (see `Qratio()`). Then
+
+        psi_0(z1)/psi_0(z2) = exp[-i(s1 z1 - s2 z2)]
+                              [1/z2 - i s2 - psi_1/psi_0(z2)]
+                              / [1/z1 - i s1 - psi_1/psi_0(z1)].
+
     This function is used only to calculate the internal-field coefficients
     of homogeneous spheres (`mie._internal_coeffs()`).
 
@@ -705,8 +735,15 @@ def R_psi(z1, z2, nstop, dn1_z1, dn1_z2):
     1551-1559 (1990).
 
     """
-    # psi_0(z1)/psi_0(z2), with an order axis added
-    ratio_0 = (np.sin(z1) / np.sin(z2))[..., np.newaxis]
+    # psi_0(z1)/psi_0(z2) from the ratios psi_1/psi_0 (see Notes), with s =
+    # 1 for Im z >= 0 and s = -1 for Im z < 0, and with an order axis added
+    psi_ratio_z1 = 1/(dn1_z1[..., 1] + 1/z1)
+    psi_ratio_z2 = 1/(dn1_z2[..., 1] + 1/z2)
+    s1 = np.where(z1.imag < 0, -1, 1)
+    s2 = np.where(z2.imag < 0, -1, 1)
+    ratio_0 = (np.exp(-1j*(s1*z1 - s2*z2))
+               * (1/z2 - 1j*s2 - psi_ratio_z2)
+               / (1/z1 - 1j*s1 - psi_ratio_z1))[..., np.newaxis]
 
     # calculate the factors by which the ratio changes from order n-1 to
     # order n, for n = 1, ..., nstop. Need to add order axis to z1, z2 for
