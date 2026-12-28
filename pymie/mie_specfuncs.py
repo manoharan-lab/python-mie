@@ -121,6 +121,19 @@ def riccati_psi_xi(x, nstop):
     note that there are loops over the order that cannot be vectorized because
     they come from three-term recurrence relations).
 
+    For real x, psi_n is real and equal to the real part of xi_n, but the
+    computed values do not satisfy these relations exactly: psi_n and xi_n come
+    from different recurrences, and at small x, where |xi_n| is much larger
+    than |psi_n|, the real part of xi_n has a large error relative to psi_n. In
+    addition, if x has a complex dtype, psi_n has a small imaginary part from
+    rounding. These errors matter because the relation Re(a_n) = |a_n|^2 for a
+    nonabsorbing sphere (and likewise for b_n) holds only if psi_n is real and
+    equal to the real part of xi_n. An error in either relation (that is, if
+    psi_n is not purely real or psi_n doesn't equal the real part of xi_n) acts
+    like absorption, and at small x, the absorption cross section that a small
+    error causes is large compared to the scattering cross section, which
+    scales as x^6. We therefore enforce both relations for real x.
+
     References
     ----------
     [1] C. F. Bohren and D. R. Huffman, Absorption and Scattering of Light by
@@ -204,7 +217,20 @@ def riccati_psi_xi(x, nstop):
               & (np.abs(x.imag)[..., np.newaxis] < 1))
     psi = np.where(use_up, psi_up, psi_down)
 
-    result = np.array([psi, xi[..., :nstop+1]])
+    # for real x, discard the imaginary part of psi_n
+    xi = xi[..., :nstop+1]
+    real_x = np.imag(x)[..., np.newaxis] == 0
+    psi = np.where(real_x, psi.real, psi)
+    # and set the real part of xi_n to psi_n (see docstring). We can't write
+    # xi_real_x = psi_n + 1j*Im(xi_n) because that triggers a complex
+    # multiplication, which will give nan where xi_n has overflowed.  Instead
+    # we set the parts of xi_n separately.
+    xi_real_x = psi.real + 0j
+    xi_real_x.imag = xi.imag
+    xi = np.where(real_x, xi_real_x, xi)
+
+    result = np.array([psi, xi])
+
     # the order replaces a trailing axis of length 1 (such as the layer axis
     # for a homogeneous sphere).  We remove that axis only at the end, so that
     # all of the arithmetic above is done on arrays.  NumPy can round
