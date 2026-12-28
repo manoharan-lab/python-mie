@@ -97,6 +97,34 @@ class TestMultilayerEquivalence():
         assert_allclose(form_factor_multi, form_factor, rtol=0,
                         atol=1e-13*np.max(form_factor))
 
+    @pytest.mark.xfail(strict=True, reason="Q_0^l loses precision near "
+                       "multiples of pi")
+    @pytest.mark.parametrize("x", [[2.0, 10*np.pi], [np.pi, 5.0]],
+                             ids=["shell at 10 pi", "core at pi"])
+    def test_index_matched_shell_at_multiple_of_pi(self, x):
+        """Tests that a sphere with a shell index-matched to the medium
+        scatters in the same way as the homogeneous core when the size
+        parameter of the core or of the shell is a multiple of pi. Because m =
+        1 in the shell, the Riccati-Bessel functions in the shell have the
+        size parameters of the core and the shell as arguments. At multiples
+        of pi, psi_0 = sin(x) vanishes, so this test checks that Q_n^l, a
+        ratio of psi_n/xi_n at these two arguments (Yang eq. 23), is accurate
+        there.
+
+        """
+        m = np.array([[1.15, 1.0]])
+        x = np.array([x])
+        nstop = mie._nstop(x[..., -1])
+        coeffs = mie._scatcoeffs(m[..., :1], x[..., :1], nstop)
+        coeffs_multi = mie._scatcoeffs(m, x, nstop)
+
+        # As in test_reduces_to_homogeneous(), the differences come from
+        # rounding errors, which accumulate over the ~70 terms of the series
+        # at x = 10 pi. We expect errors of order 70 eps ~ 2e-14 relative to
+        # the largest coefficient, and we allow 1e-13.
+        assert_allclose(coeffs_multi, coeffs, rtol=0,
+                        atol=1e-13*np.max(np.abs(coeffs)))
+
     def test_real_and_complex_index(self):
         """Tests that a real index ratio and a complex index ratio with zero
         imaginary part give identical results.
