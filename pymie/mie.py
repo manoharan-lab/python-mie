@@ -903,7 +903,7 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         bn = np.where(np.isfinite(denominator_b),
                       (psi_np1 - gn*psi_n) / denominator_b, 0)
 
-    # coefficient array has shape (2, ..., nstop)
+    # coefficient array has shape (2, ..., nstop), for orders n = 1, ..., nstop
     return np.array([an, bn])
 
 

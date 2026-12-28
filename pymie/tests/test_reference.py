@@ -490,3 +490,25 @@ class TestScatcoeffsLayered:
         # of particle. The first correction to the Rayleigh result is of
         # relative order x^2 = 1e-14.  We set rtol=1e-12, 100 times higher.
         assert_allclose(complex(a[0]), complex(a1_expected), rtol=1e-12)
+
+    def test_small_x_invisible(self):
+        """Test that a_1 vanishes to leading order for a coated sphere with an
+        air core and a polystyrene coating in water, at the core volume
+        fraction f at which the coated sphere is invisible in the dipole limit
+        (Bohren and Huffman, section 5.4).
+
+        """
+        with mpmath.workdps(30):
+            m1 = 1/mpmath.mpf("1.33")
+            m2 = mpmath.mpf("1.59")/mpmath.mpf("1.33")
+            e1, e2 = m1**2, m2**2
+            f = -(e2 - 1)*(e1 + 2*e2)/((e1 - e2)*(1 + 2*e2))
+            x_outer = mpmath.mpf(1e-7)
+            # cbrt(f) is cube root: f^(1/3)
+            x = [mpmath.cbrt(f)*x_outer, x_outer]
+            a, _ = mie_reference.scatcoeffs_layered([m1, m2], x, 1)
+
+        # as in test_small_x(), x is small enough that corrections to the
+        # dipole limit, of relative order x^2, are far below the tolerance
+        assert_allclose(abs(complex(a[0])), 0,
+                        atol=1e-12 * 2*float(x_outer)**3/3)
