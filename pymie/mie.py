@@ -922,12 +922,17 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     # m_l x_l
     z2 = marray[..., 1:] * xarray[..., 1:]
 
-    # Calculate logarithmic derivatives for the core and for z1 and z2 in one
-    # call to share the loops over order.  Each element of the result has shape
-    # (..., 2*nlayers - 1, nstop+1)
+    # Calculate ratios of Riccati-Bessel functions for the core and for z1 and
+    # z2 in one call to share the loops over order, and logarithmic
+    # derivatives from the ratios as in `mie_specfuncs.log_der_13()`.  Each
+    # array has shape (..., 2*nlayers - 1, nstop+1)
     z_all = np.concatenate([marray[..., :1] * xarray[..., :1], z1, z2],
                            axis=-1)
-    d1_all, d3_all = mie_specfuncs.log_der_13(z_all, nstop, eps1, eps2)
+    psi_ratio_all, xi_ratio_all = mie_specfuncs.riccati_ratios(z_all, nstop,
+                                                               eps1, eps2)
+    n_plus_1_over_z = np.arange(1, nstop + 2) / z_all[..., np.newaxis]
+    d1_all = n_plus_1_over_z - psi_ratio_all
+    d3_all = n_plus_1_over_z - xi_ratio_all
 
     # initialize H_n^a and H_n^b in the core (see eqs. 12a and 13a)
     # atleast_2d gives a leading axis of length 1 to unvectorized inputs, so
@@ -938,9 +943,14 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     derz1s = (d1_all[..., 1:nlayers, :], d3_all[..., 1:nlayers, :])
     derz2s = (d1_all[..., nlayers:, :], d3_all[..., nlayers:, :])
 
-    # pre-calculate ratio Q_n^l for all layers
-    # Qratio returns array with shape (..., nlayers-1, nstop+1)
-    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, dns1 = derz1s, dns2 = derz2s)
+    # pre-calculate ratio Q_n^l for all layers from the ratios of
+    # Riccati-Bessel functions at z1 and z2. Qratio returns array with shape
+    # (..., nlayers-1, nstop+1)
+    ratios_z1 = (psi_ratio_all[..., 1:nlayers, :],
+                 xi_ratio_all[..., 1:nlayers, :])
+    ratios_z2 = (psi_ratio_all[..., nlayers:, :],
+                 xi_ratio_all[..., nlayers:, :])
+    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, ratios_z1, ratios_z2)
 
     # lay is l-1 (index on layers used by Yang)
     for lay in np.arange(1, nlayers):

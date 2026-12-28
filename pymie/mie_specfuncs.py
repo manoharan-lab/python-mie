@@ -520,13 +520,14 @@ def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
     1e-11 at z = 1000, which limits the precision of multilayer scattering
     coefficients at small x and of internal coefficients at large x.
 
-    This function is used to calculate the scattering coefficients of
-    multilayer spheres (`mie._multilayer_h()`) and the internal-field
-    coefficients of homogeneous spheres (`mie._internal_coeffs()`), which are
-    needed only for calculations in an absorbing medium. Scattering
-    coefficients of homogeneous spheres, in absorbing or nonabsorbing media,
-    need only D_n^1, which `mie._scatcoeffs()` calculates from `lentz_dn1()`
-    and `dn_1_down()`.
+    This function is used to calculate the internal-field coefficients of
+    homogeneous spheres (`mie._internal_coeffs()`), which are needed only for
+    calculations in an absorbing medium. Scattering coefficients of
+    homogeneous spheres, in absorbing or nonabsorbing media, need only D_n^1,
+    which `mie._scatcoeffs()` calculates from `lentz_dn1()` and
+    `dn_1_down()`. For multilayer spheres, `mie._multilayer_h()` calculates
+    the logarithmic derivatives from `riccati_ratios()` directly, because it
+    also needs the ratios.
 
     References
     ----------
@@ -544,7 +545,7 @@ def log_der_13(z, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
     return n_plus_1_over_z - psi_ratio, n_plus_1_over_z - xi_ratio
 
 
-def Qratio(z1, z2, nstop, dns1, dns2):
+def Qratio(z1, z2, nstop, ratios1, ratios2):
     """Calculate the ratio Q_n^l of Riccati-Bessel functions (defined in Yang
     eq. 23) by upward recurrence (Yang eq. 33) [1]_.
 
@@ -556,9 +557,9 @@ def Qratio(z1, z2, nstop, dns1, dns2):
         index of layer l (m_l) times size parameter of layer l (x_l)
     nstop : integer
         maximum order
-    dns1, dns2 : tuple of ndarray
-        logarithmic derivatives (D_n^1, D_n^3) at z1 and z2, as returned by
-        `log_der_13()`, each with shape (..., num_layers, nstop+1)
+    ratios1, ratios2 : tuple of ndarray
+        ratios psi_{n+1}/psi_n and xi_{n+1}/xi_n at z1 and z2, as returned by
+        `riccati_ratios()`, each with shape (..., num_layers, nstop+1)
 
     Returns
     -------
@@ -570,6 +571,19 @@ def Qratio(z1, z2, nstop, dns1, dns2):
     Because each Q_n^l is Q_{n-1}^l times a factor that does not depend on Q,
     the recurrence is a running product, which we calculate with np.cumprod
     rather than a loop over order.
+
+    Yang eq. 33 writes the factor Q_n^l/Q_{n-1}^l in terms of the logarithmic
+    derivatives, using psi_{n-1}/psi_n = D_n^1 + n/z and xi_{n-1}/xi_n = D_n^3
+    + n/z. At small |z|, D_n^3 is close to -n/z, so D_n^3 + n/z, which is of
+    order z, is a difference of nearly equal terms, and its relative error is
+    larger than that of D_n^3 by a factor of about n(2n-1)/|z|^2 (about 2e4, or
+    four digits, for n = 1 at |z| = 0.007, according to Claude). We instead
+    calculate the factor from the ratios returned by `riccati_ratios()`:
+
+        Q_n^l/Q_{n-1}^l = [psi_n(z1)/psi_{n-1}(z1)] [xi_n(z2)/xi_{n-1}(z2)]
+                        / ([psi_n(z2)/psi_{n-1}(z2)] [xi_n(z1)/xi_{n-1}(z1)]),
+
+    which follows from the definition of Q_n^l (Yang eq. 23).
 
     This function is used only in calculating the scattering coefficients of
     multilayer spheres (`mie._multilayer_h()`). In Yang's algorithm, the
@@ -586,8 +600,8 @@ def Qratio(z1, z2, nstop, dns1, dns2):
     multilayered sphere," Applied Optics 42, 1710-1720, (2003).
 
     """
-    d1z1, d3z1 = dns1
-    d1z2, d3z2 = dns2
+    psi_ratio1, xi_ratio1 = ratios1
+    psi_ratio2, xi_ratio2 = ratios2
 
     # Q_0^l (Yang eq. 34), where z = a + ib
     a1, b1 = z1.real, z1.imag
@@ -595,13 +609,11 @@ def Qratio(z1, z2, nstop, dns1, dns2):
     q0 = (np.exp(-2.*(b2 - b1)) * (np.exp(-2j*a1) - np.exp(-2*b1))
           / (np.exp(-2j*a2) - np.exp(-2*b2)))
 
-    # ratios Q_n^l/Q_{n-1}^l for n = 1, ..., nstop (Yang eq. 33). Need to add
-    # order axis to z1, z2 for broadcasting; result has shape
-    # (..., num_layers, nstop)
-    n_over_z1 = np.arange(1, nstop+1) / z1[..., np.newaxis]
-    n_over_z2 = np.arange(1, nstop+1) / z2[..., np.newaxis]
-    ratio = ((d3z1[..., 1:] + n_over_z1) * (d1z2[..., 1:] + n_over_z2)
-             / ((d3z2[..., 1:] + n_over_z2) * (d1z1[..., 1:] + n_over_z1)))
+    # ratios Q_n^l/Q_{n-1}^l for n = 1, ..., nstop (see Notes), from the
+    # ratios of Riccati-Bessel functions for orders n-1 = 0, ..., nstop-1;
+    # result has shape (..., num_layers, nstop)
+    ratio = (psi_ratio1[..., :-1] * xi_ratio2[..., :-1]
+             / (psi_ratio2[..., :-1] * xi_ratio1[..., :-1]))
 
     # vectorized upward recurrence (Yang eq. 33) using np.cumprod. Add order
     # axis to q0, giving shape (..., num_layers, 1)

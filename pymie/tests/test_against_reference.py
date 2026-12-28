@@ -127,7 +127,7 @@ def particle_id(particle):
 
 # IDs of layered spheres at small x, for which pymie's multilayer calculation
 # of the scattering coefficients loses precision
-SMALL_X_LAYERED = ["m=1.59,1.33;x=0.005,0.01", "m=1.59,1.33;x=0.05,0.1"]
+SMALL_X_LAYERED = ["m=1.59,1.33;x=0.005,0.01"]
 
 
 def particle_params(xfail_ids):
