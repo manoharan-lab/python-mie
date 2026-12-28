@@ -819,8 +819,9 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     downward recurrence for D_n, so we take it before the subtraction that
     gives D_n). The cost is one extra order of each of D_n, psi, and xi.
 
-    For a multilayer sphere, we calculate G_n from H_n^b by subtraction, so
-    this rearrangement does not remove the cancellation.
+    For a multilayer sphere, G_n = m R_n^b, where `_multilayer_h()` calculates
+    R_n^b = (n+1)/(mx) - H_n^b by recurrence over layers, also without
+    subtraction (see the Notes there).
 
     References
     ----------
@@ -834,9 +835,6 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     if nstop is None:
         nstop = _nstop(np.max(x))
 
-    # n + 1 for orders n = 1, ..., nstop (see Notes for why n+1)
-    n_plus_1 = np.arange(2, nstop + 2)
-
     if m.shape[-1] == 1:
         # homogeneous sphere: H_n^a = H_n^b = D_n(mx), for n = 0, ..., nstop.
         # We also need D_{nstop+1} to calculate G_n (see Notes)
@@ -844,6 +842,10 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         dn = mie_specfuncs.dn_1_down(z, nstop + 2, nstop + 1,
                                      mie_specfuncs.lentz_dn1(z, nstop + 2,
                                                              eps1, eps2))
+
+        # n + 1 for orders n = 1, ..., nstop (see Notes for why n+1)
+        n_plus_1 = np.arange(2, nstop + 2)
+
         ha = dn[..., :-1]
         gn = m/(dn[..., 2:] + n_plus_1/z[..., np.newaxis])
     else:
@@ -852,8 +854,10 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
                              "must have the same dimensions")
         m = m.astype(complex)
         x = x.astype(complex)
-        ha, hb = _multilayer_h(m, x, nstop, eps1, eps2)
-        gn = n_plus_1/x[..., -1:] - m[..., -1:]*hb[..., 1:]
+        # G_n = (n+1)/x - m H_n^b = m R_n^b in the outer layer (see Notes
+        # of `_multilayer_h()`)
+        ha, rb = _multilayer_h(m, x, nstop, eps1, eps2)
+        gn = m[..., -1:]*rb[..., 1:]
 
     # index and size parameter of the outer layer, keeping the layer axis for
     # broadcasting against the order axis
@@ -888,8 +892,9 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
 
 
 def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
-    """Calculate the functions H_n^a and H_n^b in the outer layer of a
-    multilayer sphere, by recurrence over layers (Yang [1]_ eqs. 24 and 25).
+    """Calculate the function H_n^a and the quantity R_n^b = (n+1)/z - H_n^b,
+    where z = m x, in the outer layer of a multilayer sphere, by recurrence
+    over layers (Yang [1]_ eqs. 24 and 25).
 
     Parameters
     ----------
@@ -906,8 +911,38 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
 
     Returns
     -------
-    hans, hbns : ndarray (complex), each with shape (..., nstop+1)
-        H_n^a and H_n^b in the outer layer for n = 0, ..., nstop
+    hans, rbns : ndarray (complex), each with shape (..., nstop+1)
+        H_n^a and R_n^b in the outer layer for n = 0, ..., nstop
+
+    Notes
+    -----
+    At small x, H_n^b is close to (n+1)/z, and in Yang eqs. 28 and 29,
+    Gtilde_1 and Gtilde_2 are differences of terms that are each close to
+    (n+1)/x_{l-1}. So that `_scatcoeffs()` can calculate b_n without these
+    cancellations (see the Notes there), we carry R_n^b through the recurrence
+    instead of H_n^b. Writing H_n^b in layer l-1 as
+
+        (n+1)/(m_{l-1} x_{l-1}) - R_n^b
+
+    and the logarithmic derivatives as
+
+        D_n(z) = (n+1)/z - f_{n+1}(z)/f_n(z),
+
+    where f_n is psi_n for D_n^1 and xi_n for D_n^3, the terms in
+    (n+1)/x_{l-1} cancel exactly in Yang eqs. 28 and 29, leaving
+
+        Gtilde_1 = m_l psi_{n+1}(z_1)/psi_n(z_1) - m_{l-1} R_n^b,
+        Gtilde_2 = m_l xi_{n+1}(z_1)/xi_n(z_1) - m_{l-1} R_n^b,
+
+    where z_1 = m_l x_{l-1}. Then, subtracting Yang eq. 25 from (n+1)/z_2,
+    where z_2 = m_l x_l, gives R_n^b in layer l:
+
+        R_n^b = [Gtilde_2 psi_{n+1}(z_2)/psi_n(z_2)
+                 - Q_n^l Gtilde_1 xi_{n+1}(z_2)/xi_n(z_2)]
+                / (Gtilde_2 - Q_n^l Gtilde_1).
+
+    In the core, R_n^b = psi_{n+1}(m_1 x_1)/psi_n(m_1 x_1). The ratios of
+    Riccati-Bessel functions come from `mie_specfuncs.riccati_ratios()`.
 
     References
     ----------
@@ -934,11 +969,11 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     d1_all = n_plus_1_over_z - psi_ratio_all
     d3_all = n_plus_1_over_z - xi_ratio_all
 
-    # initialize H_n^a and H_n^b in the core (see eqs. 12a and 13a)
+    # initialize H_n^a and R_n^b in the core (see eqs. 12a and 13a, and Notes)
     # atleast_2d gives a leading axis of length 1 to unvectorized inputs, so
     # that output shapes match those of _scatcoeffs() for homogeneous spheres
     hans = np.atleast_2d(d1_all[..., 0, :])
-    hbns = hans
+    rbns = np.atleast_2d(psi_ratio_all[..., 0, :])
     # derivatives for z1 and z2, each with shape (..., nlayers-1, nstop+1)
     derz1s = (d1_all[..., 1:nlayers, :], d3_all[..., 1:nlayers, :])
     derz2s = (d1_all[..., nlayers:, :], d3_all[..., nlayers:, :])
@@ -962,24 +997,30 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         dz1s0, dz1s1 = derz1s[0][..., lay-1, :], derz1s[1][..., lay-1, :]
         dz2s0, dz2s1 = derz2s[0][..., lay-1, :], derz2s[1][..., lay-1, :]
 
-        # calculate G1, G2, Gtilde1, Gtilde2 according to
-        # eqns 26-29
-        # using H^a_n and H^b_n from previous layer
+        # ratios of Riccati-Bessel functions at z1 and z2
+        psi_ratio_z1 = ratios_z1[0][..., lay-1, :]
+        xi_ratio_z1 = ratios_z1[1][..., lay-1, :]
+        psi_ratio_z2 = ratios_z2[0][..., lay-1, :]
+        xi_ratio_z2 = ratios_z2[1][..., lay-1, :]
+
+        # calculate G1, G2 according to eqs. 26 and 27, using H^a_n from
+        # previous layer, and Gtilde1, Gtilde2 from R^b_n from previous layer
+        # (see Notes)
         G1 = m * hans - mm1 * dz1s0
         G2 = m * hans - mm1 * dz1s1
-        Gt1 = mm1 * hbns - m * dz1s0
-        Gt2 = mm1 * hbns - m * dz1s1
+        Gt1 = m * psi_ratio_z1 - mm1 * rbns
+        Gt2 = m * xi_ratio_z1 - mm1 * rbns
 
         # calculate ratio Q_n^l for this layer
         Qnl = Qnl_arr[..., lay-1, :]
 
-        # now calculate H^a_n and H^b_n in current layer
-        # see eqns 24 and 25
+        # now calculate H^a_n (eq. 24) and R^b_n (see Notes) in current layer
         hans = (G2*dz2s0 - Qnl*G1*dz2s1) / (G2 - Qnl*G1)
-        hbns = (Gt2*dz2s0 - Qnl*Gt1*dz2s1) / (Gt2 - Qnl*Gt1)
+        rbns = ((Gt2*psi_ratio_z2 - Qnl*Gt1*xi_ratio_z2)
+                / (Gt2 - Qnl*Gt1))
         # repeat for next layer
 
-    return hans, hbns
+    return hans, rbns
 
 
 # can delete once references to _scatcoeffs_multi() in structcol are changed to
