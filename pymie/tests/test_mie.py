@@ -248,6 +248,58 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
     assert_allclose(cross_sections_fu, cross_sections_sudiarta, rtol=1e-12)
 
 
+@pytest.mark.parametrize("n_particle, n_medium, x_vacuum", [
+    pytest.param(1.5, 1.33, 0.01, id="nonabsorbing, small x"),
+    pytest.param(1.5, 1.33, 5.0, id="nonabsorbing"),
+    pytest.param(1.59 + 0.01j, 1.33, 5.0, id="absorbing particle"),
+    pytest.param(0.54 + 2.2j, 1.33, 2.0, id="metal particle"),
+    pytest.param(1.59 + 0.1j, 1.33 + 0.01j, 10.0, id="absorbing both"),
+    pytest.param(1.0, 1.33 + 0.05j, 5.0, id="bubble, absorbing medium"),
+    pytest.param(1.5, 1.33 + 0.05j, 0.1, id="absorbing medium, small x"),
+    pytest.param(1.5, 1.33 + 0.05j, 5.0, id="absorbing medium"),
+    pytest.param(1.5, 1.33 + 0.05j, 50.0, id="absorbing medium, large x"),
+    pytest.param(1.5, 1.33 + 0.05j, np.pi/1.5, id="absorbing medium, mx = pi",
+                 marks=pytest.mark.xfail(strict=True, reason="R_psi loses "
+                                         "precision near multiples of pi")),
+    pytest.param(1.5, 1.33 + 0.05j, 10*np.pi/1.5,
+                 id="absorbing medium, mx = 10 pi",
+                 marks=pytest.mark.xfail(strict=True, reason="R_psi loses "
+                                         "precision near multiples of pi"))])
+def test_internal_coeffs_boundary_conditions(n_particle, n_medium, x_vacuum):
+    """Tests that the internal and scattering coefficients satisfy the
+    boundary conditions at the surface of the sphere (B&H eq. 4.51), written
+    in terms of Riccati-Bessel functions as in
+    test_reference.test_internal_coeffs_boundary_conditions():
+
+        psi_n(mx) c_n / m + xi_n(x) b_n = psi_n(x)
+        psi_n(mx) d_n     + xi_n(x) a_n = psi_n(x)
+
+    Here x_vacuum = 2 pi a/lambda_0, so that x = n_medium x_vacuum and mx =
+    n_particle x_vacuum. The cases include nonabsorbing particles in an
+    absorbing medium, as in the calculations that use the internal
+    coefficients (Fu's method). For these, mx is real (up to rounding) and x
+    is complex. Two of these cases have mx at a multiple of pi, where psi_0(mx)
+    = sin(mx) vanishes, to check that the ratio psi_n(x)/psi_n(mx)
+    (mie_specfuncs.R_psi()) is accurate there.
+
+    """
+    m = np.array([[n_particle/n_medium]])
+    x = np.array([[n_medium*x_vacuum]])
+    nstop = mie._nstop(np.abs(x[..., -1]))
+    a, b = mie._scatcoeffs(m, x, nstop)
+    c, d = mie._internal_coeffs(m, x, nstop)
+    # Riccati-Bessel functions for orders n = 1, ..., nstop
+    psi_mx = mie_specfuncs.riccati_psi_xi(m*x, nstop)[0][..., 1:]
+    psi_x, xi_x = mie_specfuncs.riccati_psi_xi(x, nstop)[..., 1:]
+
+    # We normalize each residual to the largest of its three terms. Each term
+    # has a relative error of order |x| eps from the rounding of m and x,
+    # which is about 1.5e-14 for the largest x (|x| = 67), and we allow 1e-13.
+    for terms in [(psi_mx*c/m, xi_x*b, -psi_x), (psi_mx*d, xi_x*a, -psi_x)]:
+        scale = np.max(np.abs(terms), axis=0)
+        assert_allclose(sum(terms)/scale, 0, atol=1e-13)
+
+
 def test_incident_power_factor():
     """Tests that F(u) = [1 + (u - 1) exp(u)]/u^2 matches its Taylor expansion
     at small u, where the closed form loses precision, and that the series and
