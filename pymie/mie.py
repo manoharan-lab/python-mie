@@ -108,9 +108,9 @@ Some notes on array dimensions and broadcasting:
 
 -   Output shapes are as follows.  [] indicates optional
         scat. coefficients:    (2, ..., n_max)
+        scat. matrix elements: (..., num_thetas)
         diff. cross-secs:      (..., num_thetas, [num_phis], num_polarizations)
         integrated cross-secs: (...,)
-        scat. matrix elements: (..., num_thetas)
 
 -   Outputs generally do not contain a layers dimension because most
     calculations report scattering quantities for the entire sphere, not
@@ -159,8 +159,245 @@ X_POLARIZED = (1, 0)
 Y_POLARIZED = (0, 1)
 
 
-# User-facing functions for the most often calculated quantities (form factor,
-# efficiencies, asymmetry parameter)
+##################
+# Public functions
+##################
+
+# Cross sections
+
+def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
+                        eps2=DEFAULT_EPS2):
+    """Calculate dimensionless scattering, extinction, absorption, and
+    backscattering cross sections, and asymmetry parameter for spherically
+    symmetric scatterers.
+
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index (particle index divided by medium
+        index) of each layer, innermost first.  Use a last axis of length 1
+        for a homogeneous sphere.
+    x : array-like, shape (..., num_layers)
+        size parameter (k times outer radius) of each layer, innermost first,
+        where k is the wavenumber in the medium.  Leading axes (for example,
+        wavelength or particle size) are vectorized over.
+    nstop : int, optional
+        maximum order of the scattering coefficients to be calculated en route
+        to the cross sections.  If not specified, calculated from the largest
+        size parameter.
+    eps1, eps2 : float, optional
+        tolerances for the Lentz continued fraction used to calculate the
+        logarithmic derivative D_n (see mie_specfuncs.lentz_dn1()).  The
+        defaults are appropriate for nearly all uses.
+
+    Returns
+    -------
+    cscat, cext, cabs, cback, g : ndarray, each with shape (...)
+        Dimensionless scattering, extinction, absorption, and backscattering
+        cross sections (|k|^2 times the dimensional cross sections), and the
+        asymmetry parameter g = <cos theta>.  Each has the shape of the
+        leading axes of m and x.
+
+    Notes
+    -----
+    To recover the dimensional cross-sections, multiply the returned
+    cross-sections by 1/|k|^2, where k is the wavevector in *media*. The
+    asymmetry parameter is dimensionless and needs no scaling.
+
+    In an absorbing medium, k is complex, and the extinction cross section is
+    C_ext = 4 pi Re[S(0)/k^2], where S(0) is the forward-scattering amplitude
+    (Bohren and Gilra, J. Colloid Interface Sci. 72(2): 215-221 (1979), eq.
+    11).  The real part is taken after dividing by the complex k^2.
+
+    The absorption cross section is
+        cabs = cext - cscat
+    In a nonabsorbing medium, this follows from conservation of energy.  In an
+    absorbing medium, it is the change in absorption relative to the medium
+    without the particle, and it can be negative.
+
+    In an absorbing medium, cscat, cback, and g are far-field quantities. cscat
+    is the integral of the far-field scattered intensity, extrapolated back to
+    the center of the particle without attenuation, divided by the incident
+    intensity at the center. This is the scaled scattering cross section from
+    Yang et al., Appl. Opt. 41(15): 2740-2759 (2002), eq. 28a, which enters the
+    radiative transfer equation in an absorbing medium (Yang eqs. 29-33).
+    cback and g are calculated from the same far-field amplitudes. These
+    quantities differ from those calculated at the particle surface in
+    _cross_sections_complex_medium_fu() and
+    _cross_sections_complex_medium_sudiarta().
+
+    The backscattering cross-section is 1/(4*pi) times the radar backscattering
+    cross-section; that is, it corresponds to the differential scattering
+    cross-section in the backscattering direction.  See B&H sec. 4.6.
+
+    This function uses the sums calculated in _cross_sections().  Note that
+    the scattering and extinction sums omit a prefactor of 2*pi/k^2 (B&H eqs.
+    4.61 and 4.62), whereas the backscattering sum (equation at top of p. 122),
+
+        |sum (2n+1)(-1)^n (a_n - b_n)|^2 = |sum_back|^2
+
+    omits a prefactor of pi/k^2.  This can be seen from taking Q_back (same
+    equation) and multiplying by pi a^2 to get the radar cross section:
+
+        C_radar = 1/(ka)^2  pi a^2  |sum_back|^2 = pi/k^2 |sum_back|^2
+
+    The backscattering cross-section is then the radar cross-section divided by
+    4 pi, so that it gives the differential cross section. _cross_sections()
+    includes this factor of 1/(4 pi) in the sum it returns, so that sum also
+    omits a prefactor of pi/k^2.
+
+    The radiation pressure cross section C_pr is given by
+        C_pr = C_ext - <cos theta> C_sca.
+
+    The radiation pressure force on a sphere is
+
+        F = (n_med I_0 C_pr) / c
+
+    where I_0 is the incident intensity.  See van de Hulst, p. 14.
+
+    """
+    if nstop is None:
+        nstop = _nstop(np.max(x))
+    albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
+
+    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
+    # convert sums from _cross_sections() to dimensionless cross sections
+    # (|k|^2 times the dimensional cross sections). See docstring for why we
+    # use pi for the backscattering cross section and 2 pi for the others.
+    cscat = 2*np.pi * cscat_sum
+    cext = 2*np.pi * cext_sum
+    cback = np.pi * cback_sum
+
+    cabs = cext - cscat
+
+    # _asymmetry_parameter returns g*Q_sca*x^2/4.  cscat is k^2 times the
+    # dimensional cross-section.  So asymmetry parameter is
+    # 4*pi/(k^2 Csca) * sum from _asymmetry_parameter, where Csca is the
+    # dimensional cross section
+    asym = 4*np.pi / cscat * _asymmetry_parameter(albl[0], albl[1])
+
+    return cscat, cext, cabs, cback, asym
+
+
+def calc_efficiencies(m, x):
+    """Calculate scattering, extinction, and backscattering efficiencies of
+    spherically symmetric scatterers.
+
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index of each layer, innermost first (see
+        calc_cross_sections())
+    x : array-like, shape (..., num_layers)
+        size parameter of each layer, innermost first (see
+        calc_cross_sections())
+
+    Returns
+    -------
+    qscat, qext, qback : ndarray, each with shape (...)
+        scattering, extinction, and backscattering efficiencies, each with the
+        shape of the leading axes of m and x
+
+    Notes
+    -----
+    Efficiencies are cross sections divided by the geometric cross section
+    pi a^2 of the particle, where a is the outer radius.  Here, the
+    dimensionless cross sections from calc_cross_sections() are divided by
+    pi |x|^2, where x is the size parameter of the outer layer.
+
+    The backscattering efficiency is 1/(4*pi) times the radar backscattering
+    efficiency (B&H p. 122); that is, it corresponds to the differential
+    scattering cross section in the backscattering direction divided by the
+    geometric cross section.
+
+    In an absorbing medium (complex x), the efficiencies have the same meaning
+    as the cross sections from calc_cross_sections() (see its Notes).  In
+    particular, the extinction efficiency can be negative.
+
+    """
+    cscat, cext, _, cback, _ = calc_cross_sections(m, x)
+
+    # efficiency = dimensionless cross section / dimensionless geometric
+    # cross section (pi x^2), using the size parameter of the outer layer
+    geometric = np.pi * np.abs(x[..., -1])**2
+    return cscat/geometric, cext/geometric, cback/geometric
+
+
+def calc_g(m, x, nstop=None):
+    """Calculate the asymmetry parameter g = <cos theta> of spherically
+    symmetric scatterers.
+
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        complex relative refractive index of each layer, innermost first (see
+        calc_cross_sections())
+    x : array-like, shape (..., num_layers)
+        size parameter of each layer, innermost first (see
+        calc_cross_sections())
+    nstop : int, optional
+        maximum order of the scattering coefficients.  If not specified,
+        calculated from the largest size parameter.  Specifying it is useful
+        when results for different sizes must be calculated to the same order.
+
+    Returns
+    -------
+    g : ndarray with shape (...)
+        asymmetry parameter, with the shape of the leading axes of m and x
+
+    Notes
+    -----
+    g is the average of the cosine of the scattering angle, weighted by the
+    single-particle differential scattering cross section (B&H sec. 4.5). It
+    ranges from -1 (all light scattered backward) to 1 (all forward), and is 0
+    for any scattering pattern that is symmetric around 90 degrees. This
+    function returns the value calculated by calc_cross_sections().
+
+    """
+    return calc_cross_sections(m, x, nstop=nstop)[4]
+
+
+# Angular scattering
+
+def amplitude_scattering_matrix(m, x, thetas):
+    """Calculates the elements S1 and S2 of the amplitude scattering matrix
+    for a sphere.
+
+    Elements of the amplitude scattering matrix are arranged as:
+    [S2  S3]
+    [S4  S1]
+
+    For a sphere, the amplitude scattering matrix is diagonal (S3 = S4 = 0) in
+    the scattering-plane basis, so that the components of the scattered field
+    are proportional to S2 E_par and S1 E_perp, where E_par and E_perp are the
+    components of the incident field (Bohren and Huffman eq. 4.75).
+
+    Parameters
+    ----------
+    m : array-like, shape (..., num_layers)
+        relative refractive index, n_particle/n_medium (can be complex)
+    x : array-like, shape (..., num_layers)
+        size parameter
+    thetas : array-like, shape ([angle_leading_dims], num_thetas)
+        scattering angles, in radians
+
+    Returns
+    -------
+    S1, S2 : tuple of ndarrays, each with shape (..., num_thetas)
+        amplitude scattering matrix elements for values in all leading axes
+        (e.g. wavelengths) and values of theta.
+
+    """
+    # calculate n-array
+    nstop = _nstop(np.max(x))
+    n = np.arange(nstop)+1.
+    prefactor = (2*n + 1) / (n*(n + 1))
+
+    # calculate mie coefficients
+    coeffs = _scatcoeffs(m, x, nstop)
+
+    return _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
+
 
 def calc_ang_scat(m, x, thetas, kd=None, phis=None, polarization=UNPOLARIZED):
     """Calculates the angular dependence of the scattered intensity from a
@@ -373,196 +610,113 @@ def calc_ang_scat_RG(m, x, angles):
     return np.stack([ipar, iperp], axis=-1)
 
 
-def calc_cross_sections(m, x, nstop=None, eps1=DEFAULT_EPS1,
-                        eps2=DEFAULT_EPS2):
-    """Calculate dimensionless scattering, extinction, absorption, and
-    backscattering cross sections, and asymmetry parameter for spherically
-    symmetric scatterers.
+# Integration over angles
+
+def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
+                        phi_min=0.0, phi_max=2*np.pi):
+    """
+    Calculates the scattering cross section by integrating the differential
+    scattered intensity. If the medium is absorbing, kd should be specified.
+    Choosing the right distance is essential in an absorbing medium because the
+    differential scattering intensities decrease with increasing distance.
+    The integration is done over scattering angles theta and azimuthal angles
+    phi using the trapezoid rule.
+
+    The intensity can be given in two forms:
+
+    -   As a function of theta only (phis is None). The intensity must be for
+        unpolarized light, which does not depend on phi, and the integral over
+        phi from phi_min to phi_max is done analytically. For polarized light,
+        the intensity depends on phi, and when that dependency is not captured
+        in dscat, a ValueError is raised.
+    -   As a function of theta and phi, with azimuthal angles phis. The
+        integral over phi is done numerically. Use this form for polarized
+        light.
 
     Parameters
     ----------
-    m : array-like, shape (..., num_layers)
-        complex relative refractive index (particle index divided by medium
-        index) of each layer, innermost first.  Use a last axis of length 1
-        for a homogeneous sphere.
-    x : array-like, shape (..., num_layers)
-        size parameter (k times outer radius) of each layer, innermost first,
-        where k is the wavenumber in the medium.  Leading axes (for example,
-        wavelength or particle size) are vectorized over.
-    nstop : int, optional
-        maximum order of the scattering coefficients to be calculated en route
-        to the cross sections.  If not specified, calculated from the largest
-        size parameter.
-    eps1, eps2 : float, optional
-        tolerances for the Lentz continued fraction used to calculate the
-        logarithmic derivative D_n (see mie_specfuncs.lentz_dn1()).  The
-        defaults are appropriate for nearly all uses.
+    dscat : array-like with shape (..., num_thetas, [num_phis], 2)
+        components of the differential scattered intensity, as returned by
+        calc_ang_scat(), polarized parallel and perpendicular to the scattering
+        plane. The scattering plane contains the incident and scattered
+        directions, so it rotates with phi. The sum of the two components is
+        the scattered intensity.
+    thetas : array-like, shape ([angle_leading_dims], num_thetas)
+        scattering angles
+    kd : float or array-like, shape (...) (default None)
+        wavevector in medium times distance (from the center of the particle)
+        at which to integrate intensity
+    polarization : UNPOLARIZED or 2-tuple (required keyword argument)
+        polarization state of the incident light for which dscat was
+        calculated: either UNPOLARIZED or a Jones vector (E_x, E_y)
+    phis : None or ndarray, shape ([angle_leading_dims], num_phis)
+        azimuthal angles. The integral over phi covers only the range of
+        phis, so to integrate over all azimuthal angles, phis should run from
+        0 to 2*pi inclusive.
+    phi_min : float
+        minimum azimuthal angle, default set to 0. Used only if phis is None
+    phi_max : float
+        maximum azimuthal angle, default set to 2*pi. Used only if phis is None
 
     Returns
     -------
-    cscat, cext, cabs, cback, g : ndarray, each with shape (...)
-        Dimensionless scattering, extinction, absorption, and backscattering
-        cross sections (|k|^2 times the dimensional cross sections), and the
-        asymmetry parameter g = <cos theta>.  Each has the shape of the
-        leading axes of m and x.
+    ndarray : shape (...)
+        scattering cross section over the range of angles integrated, for the
+        given incident polarization state.  If the range covers all angles,
+        this is the total scattering cross section (accuracy depends on
+        quadrature)
 
     Notes
     -----
-    To recover the dimensional cross-sections, multiply the returned
-    cross-sections by 1/|k|^2, where k is the wavevector in *media*. The
-    asymmetry parameter is dimensionless and needs no scaling.
-
-    In an absorbing medium, k is complex, and the extinction cross section is
-    C_ext = 4 pi Re[S(0)/k^2], where S(0) is the forward-scattering amplitude
-    (Bohren and Gilra, J. Colloid Interface Sci. 72(2): 215-221 (1979), eq.
-    11).  The real part is taken after dividing by the complex k^2.
-
-    The absorption cross section is
-        cabs = cext - cscat
-    In a nonabsorbing medium, this follows from conservation of energy.  In an
-    absorbing medium, it is the change in absorption relative to the medium
-    without the particle, and it can be negative.
-
-    In an absorbing medium, cscat, cback, and g are far-field quantities. cscat
-    is the integral of the far-field scattered intensity, extrapolated back to
-    the center of the particle without attenuation, divided by the incident
-    intensity at the center. This is the scaled scattering cross section from
-    Yang et al., Appl. Opt. 41(15): 2740-2759 (2002), eq. 28a, which enters the
-    radiative transfer equation in an absorbing medium (Yang eqs. 29-33).
-    cback and g are calculated from the same far-field amplitudes. These
-    quantities differ from those calculated at the particle surface in
-    _cross_sections_complex_medium_fu() and
-    _cross_sections_complex_medium_sudiarta().
-
-    The backscattering cross-section is 1/(4*pi) times the radar backscattering
-    cross-section; that is, it corresponds to the differential scattering
-    cross-section in the backscattering direction.  See B&H sec. 4.6.
-
-    This function uses the sums calculated in _cross_sections().  Note that
-    the scattering and extinction sums omit a prefactor of 2*pi/k^2 (B&H eqs.
-    4.61 and 4.62), whereas the backscattering sum (equation at top of p. 122),
-
-        |sum (2n+1)(-1)^n (a_n - b_n)|^2 = |sum_back|^2
-
-    omits a prefactor of pi/k^2.  This can be seen from taking Q_back (same
-    equation) and multiplying by pi a^2 to get the radar cross section:
-
-        C_radar = 1/(ka)^2  pi a^2  |sum_back|^2 = pi/k^2 |sum_back|^2
-
-    The backscattering cross-section is then the radar cross-section divided by
-    4 pi, so that it gives the differential cross section. _cross_sections()
-    includes this factor of 1/(4 pi) in the sum it returns, so that sum also
-    omits a prefactor of pi/k^2.
-
-    The radiation pressure cross section C_pr is given by
-        C_pr = C_ext - <cos theta> C_sca.
-
-    The radiation pressure force on a sphere is
-
-        F = (n_med I_0 C_pr) / c
-
-    where I_0 is the incident intensity.  See van de Hulst, p. 14.
+    Returns dimensionless cross-sections.  Multiply these by 1/|k|^2
+    (1/np.abs(k)**2) to recover the dimensional cross-sections.
 
     """
-    if nstop is None:
-        nstop = _nstop(np.max(x))
-    albl = _scatcoeffs(m, x, nstop, eps1=eps1, eps2=eps2)
+    _check_polarization(polarization)
+    dscat = np.asarray(dscat)
+    thetas = np.asarray(thetas)
+    num_thetas = thetas.shape[-1]
 
-    cscat_sum, cext_sum, cback_sum = _cross_sections(albl[0], albl[1], x)
-    # convert sums from _cross_sections() to dimensionless cross sections
-    # (|k|^2 times the dimensional cross sections). See docstring for why we
-    # use pi for the backscattering cross section and 2 pi for the others.
-    cscat = 2*np.pi * cscat_sum
-    cext = 2*np.pi * cext_sum
-    cback = np.pi * cback_sum
+    # the scattered intensity is the sum of the two components
+    intensity = np.sum(dscat, axis=-1)
 
-    cabs = cext - cscat
+    if phis is not None:
+        phis = _check_angles(phis, "phis")
+        if dscat.shape[-3:-1] != (num_thetas, phis.shape[-1]):
+            raise ValueError("If phis are given, dscat must have shape "
+                             "(..., num_thetas, num_phis, 2)")
+        # integrate over phi, the last axis of the intensity.  The axis we add
+        # to phis corresponds to theta
+        integrand = np.trapezoid(intensity, x=phis[..., np.newaxis, :],
+                                 axis=-1)
+    else:
+        if dscat.shape[-2] != num_thetas:
+            raise ValueError("If phis are not given, dscat must have shape "
+                             "(..., num_thetas, 2)")
+        if not _is_unpolarized(polarization):
+            raise ValueError("phis must be specified for polarized light")
+        # the intensity for unpolarized light does not depend on phi
+        integrand = intensity * (phi_max - phi_min)
 
-    # _asymmetry_parameter returns g*Q_sca*x^2/4.  cscat is k^2 times the
-    # dimensional cross-section.  So asymmetry parameter is
-    # 4*pi/(k^2 Csca) * sum from _asymmetry_parameter, where Csca is the
-    # dimensional cross section
-    asym = 4*np.pi / cscat * _asymmetry_parameter(albl[0], albl[1])
+    # integrate diff. cross-sections over theta using Jacobian
+    integrand = integrand * np.abs(np.sin(thetas))
+    # shape of integrand is (..., num_thetas)
+    sigma = np.trapezoid(integrand, x=thetas, axis=-1)
 
-    return cscat, cext, cabs, cback, asym
+    # divide by 2F(u), where u = 2 Im(kd), to account for the attenuation of
+    # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
+    # 10, and _incident_power_factor())
+    if kd is not None:
+        # kd must not have more dimensions than sigma; a trailing axis would
+        # broadcast against it
+        if np.ndim(kd) > np.ndim(sigma):
+            raise ValueError("kd must be a scalar or have shape (...), the "
+                             "leading dimensions of dscat; see the docstring "
+                             "of mie.py")
+        kd = np.asarray(kd)
+        sigma = sigma / (2*_incident_power_factor(2*kd.imag))
 
-
-def calc_efficiencies(m, x):
-    """Calculate scattering, extinction, and backscattering efficiencies of
-    spherically symmetric scatterers.
-
-    Parameters
-    ----------
-    m : array-like, shape (..., num_layers)
-        complex relative refractive index of each layer, innermost first (see
-        calc_cross_sections())
-    x : array-like, shape (..., num_layers)
-        size parameter of each layer, innermost first (see
-        calc_cross_sections())
-
-    Returns
-    -------
-    qscat, qext, qback : ndarray, each with shape (...)
-        scattering, extinction, and backscattering efficiencies, each with the
-        shape of the leading axes of m and x
-
-    Notes
-    -----
-    Efficiencies are cross sections divided by the geometric cross section
-    pi a^2 of the particle, where a is the outer radius.  Here, the
-    dimensionless cross sections from calc_cross_sections() are divided by
-    pi |x|^2, where x is the size parameter of the outer layer.
-
-    The backscattering efficiency is 1/(4*pi) times the radar backscattering
-    efficiency (B&H p. 122); that is, it corresponds to the differential
-    scattering cross section in the backscattering direction divided by the
-    geometric cross section.
-
-    In an absorbing medium (complex x), the efficiencies have the same meaning
-    as the cross sections from calc_cross_sections() (see its Notes).  In
-    particular, the extinction efficiency can be negative.
-
-    """
-    cscat, cext, _, cback, _ = calc_cross_sections(m, x)
-
-    # efficiency = dimensionless cross section / dimensionless geometric
-    # cross section (pi x^2), using the size parameter of the outer layer
-    geometric = np.pi * np.abs(x[..., -1])**2
-    return cscat/geometric, cext/geometric, cback/geometric
-
-
-def calc_g(m, x, nstop=None):
-    """Calculate the asymmetry parameter g = <cos theta> of spherically
-    symmetric scatterers.
-
-    Parameters
-    ----------
-    m : array-like, shape (..., num_layers)
-        complex relative refractive index of each layer, innermost first (see
-        calc_cross_sections())
-    x : array-like, shape (..., num_layers)
-        size parameter of each layer, innermost first (see
-        calc_cross_sections())
-    nstop : int, optional
-        maximum order of the scattering coefficients.  If not specified,
-        calculated from the largest size parameter.  Specifying it is useful
-        when results for different sizes must be calculated to the same order.
-
-    Returns
-    -------
-    g : ndarray with shape (...)
-        asymmetry parameter, with the shape of the leading axes of m and x
-
-    Notes
-    -----
-    g is the average of the cosine of the scattering angle, weighted by the
-    single-particle differential scattering cross section (B&H sec. 4.5). It
-    ranges from -1 (all light scattered backward) to 1 (all forward), and is 0
-    for any scattering pattern that is symmetric around 90 degrees. This
-    function returns the value calculated by calc_cross_sections().
-
-    """
-    return calc_cross_sections(m, x, nstop=nstop)[4]
+    return sigma
 
 
 def calc_integrated_cross_section(m, x, thetas):
@@ -601,70 +755,87 @@ def calc_integrated_cross_section(m, x, thetas):
     return integral.sum(axis=-1)
 
 
-# Mie functions used internally
+###########################
+# Functions used internally
+###########################
 
-def _pis_and_taus(nstop, thetas):
-    """Calculate angular functions pi_n and tau_n for n = 1, ..., nstop at an
-    array of scattering angles by upward recurrence.
+# Input checks
 
-    From B&H eq. 4.47, the recurrence for pi_n is
-
-        pi_n = (2*n - 1)/(n - 1) mu pi_{n-1} - n/(n - 1) pi_{n-2}
-
-    starting from pi_0 = 0 and pi_1 = 1, where mu = cos(theta), and
-
-        tau_n = n mu pi_n - (n + 1) pi_{n-1}
-
-    Parameters
-    ----------
-    nstop : int
-        maximum order
-    thetas : ndarray, shape ([angle_leading_dims], num_thetas)
-        scattering angles, in radians (see the notes on array dimensions
-        in the module docstring)
-
-    Returns
-    -------
-    pis, taus : ndarray
-        angular functions, each with shape [shape of thetas] + (nstop,)
-
-    Notes
-    -----
-    Upward recurrence should be stable. Bohren and Huffman say that the angular
-    functions "appear to pose no particular computational problems--at least no
-    one has complained about them in print" (p. 94).
-
-    This function used to use scipy's `legendre_p_all()` with `diff_n=1` to
-    calculate the pi_n. But the recurrence relations are around 5x faster (even
-    though they are not vectorized over order), possibly because
-    `legendre_p_all()` is a general-purpose method that doesn't optimize for
-    Mie calculations, as we do here.
+def _check_m_and_x(m, x):
+    """Raises ValueError if m and x do not follow the conventions on array
+    dimensions in the docstring of mie.py: they must have at least 2 dimensions
+    and the same number of layers. Also raises ValueError if any size
+    parameter has a real part that is zero or negative, which pymie does not
+    support.
 
     """
-    # nstop may be passed as an array; use its largest value, as an integer
-    nstop = int(np.max(nstop))
+    if np.ndim(m) < 2 or np.ndim(x) < 2:
+        raise ValueError("m and x must have at least 2 dimensions; see the "
+                         "docstring of mie.py")
+    if np.shape(m)[-1] != np.shape(x)[-1]:
+        raise ValueError("length of the last axis (which represents number "
+                         "of layers) must be the same for m and x")
+    if np.any(np.real(x) <= 0):
+        raise ValueError("size parameters must have positive real parts; "
+                         "for a layered sphere, omit any layer of zero size")
 
-    thetas = _check_angles(thetas, "thetas")
-    mu = np.cos(thetas)
 
-    # put the order axis first, so that pis[n] (all angles for one order) is
-    # contiguous in memory and each step writes a contiguous block. We move the
-    # order axis to the last axis at the end.
-    pis = np.empty((nstop + 1,) + thetas.shape)
-    pis[0] = 0.0
-    pis[1] = 1.0
-    for n in range(2, nstop + 1):
-        pis[n] = ((2*n - 1) * mu * pis[n-1] - n*pis[n-2]) / (n-1)
+def _check_angles(angles, name):
+    """Returns `angles` (thetas or phis, according to name) as an array, and
+    raises ValueError if it has no angle axis, as required by the conventions
+    on array dimensions in the docstring of mie.py.
 
-    # Now calculate tau_n. We set up an array of orders n = 1, ..., nstop. pis
-    # has shape (nstop+1,) + thetas.shape, so n needs shape (nstop, 1, 1, ...),
-    # with one trailing axis of length 1 per axis of thetas, to broadcast along
-    # the order axis
-    n = np.arange(1, nstop+1).reshape((-1,) + (1,)*thetas.ndim)
-    taus = n * mu * pis[1:] - (n + 1) * pis[:-1]
+    """
+    angles = np.asarray(angles)
+    if angles.ndim == 0:
+        raise ValueError(f"{name} must have an angle axis; see the docstring "
+                         "of mie.py")
+    return angles
 
-    # move order axis to the end
-    return np.moveaxis(pis[1:], 0, -1), np.moveaxis(taus, 0, -1)
+
+def _check_polarization(polarization):
+    """Validate polarization and raise ValueError if it is not UNPOLARIZED or a
+    nonzero Jones vector (E_x, E_y)
+
+    """
+    if isinstance(polarization, str):
+        if polarization != UNPOLARIZED:
+            # !r in the f-string means to output repr(). Shows quotes and raw
+            # escape characters if present
+            raise ValueError(f"Unknown polarization {polarization!r}; must be "
+                             "UNPOLARIZED or a Jones vector (E_x, E_y)")
+        return
+    try:
+        e_x, e_y = polarization
+    except (TypeError, ValueError):
+        raise ValueError(f"Polarization {polarization!r} must be UNPOLARIZED "
+                          "or a Jones vector (E_x, E_y)")
+    if np.abs(e_x)**2 + np.abs(e_y)**2 == 0:
+        raise ValueError("Jones vector must be nonzero")
+
+
+def _is_unpolarized(polarization):
+    """True if polarization is UNPOLARIZED, False if it is a Jones vector"""
+    return isinstance(polarization, str) and polarization == UNPOLARIZED
+
+
+# Functions related to internal and external coefficients
+
+def _nstop(x):
+    """Takes size parameter, outputs order to compute.
+
+    We use the criterion of Allardice and Le Ru (Applied Optics 53, No. 31
+    (2014)). Although it was developed for near fields, it also gives more
+    accurate far-field quantities than Wiscombe's criterion (Applied Optics 19,
+    1505 (1980)), x + 4.05 x^(1/3) + 2, which leaves relative truncation errors
+    of up to about 1e-8 in Q_ext (with respect to our arbitrary-precision
+    reference implementation). The extra cost of the Allardice/Le Ru criterion
+    is small: at x = 1000 it adds about 7% more orders, and at small x, where
+    it roughly doubles the number of orders, there are few orders to begin
+    with.
+
+    """
+    return (np.round(np.absolute(x+11*x**(1./3.)+1))).squeeze().astype('int')
 
 
 def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
@@ -983,40 +1154,7 @@ def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     return cldl[..., 0, :]
 
 
-def _nstop(x):
-    """Takes size parameter, outputs order to compute.
-
-    We use the criterion of Allardice and Le Ru (Applied Optics 53, No. 31
-    (2014)). Although it was developed for near fields, it also gives more
-    accurate far-field quantities than Wiscombe's criterion (Applied Optics 19,
-    1505 (1980)), x + 4.05 x^(1/3) + 2, which leaves relative truncation errors
-    of up to about 1e-8 in Q_ext (with respect to our arbitrary-precision
-    reference implementation). The extra cost of the Allardice/Le Ru criterion
-    is small: at x = 1000 it adds about 7% more orders, and at small x, where
-    it roughly doubles the number of orders, there are few orders to begin
-    with.
-
-    """
-    return (np.round(np.absolute(x+11*x**(1./3.)+1))).squeeze().astype('int')
-
-
-def _asymmetry_parameter(al, bl):
-    '''
-    Inputs: an, bn coefficient arrays from Mie solution
-
-    See discussion in Bohren & Huffman p. 120.
-    The output of this function omits the prefactor of 4/(x^2 Q_sca).
-    '''
-    # axis -1 (last axis) is order axis
-    lmax = al.shape[-1]
-    l = np.arange(lmax) + 1
-    selfterm = (l[:-1] * (l[:-1] + 2.) / (l[:-1] + 1.) *
-                np.real(al[..., :-1] * np.conj(al[..., 1:]) +
-                        bl[..., :-1] * np.conj(bl[..., 1:]))).sum(axis=-1)
-    crossterm = ((2. * l + 1.)/(l * (l + 1)) *
-                 np.real(al * np.conj(bl))).sum(axis=-1)
-    return selfterm + crossterm
-
+# Cross section functions
 
 def _cross_sections(al, bl, x):
     """Calculates scattering, extinction, and backscattering cross sections
@@ -1058,6 +1196,24 @@ def _cross_sections(al, bl, x):
     cback = (np.abs((prefactor * alts * (al - bl)).sum(axis=-1))**2)/4.0/np.pi
 
     return cscat, cext, cback
+
+
+def _asymmetry_parameter(al, bl):
+    '''
+    Inputs: an, bn coefficient arrays from Mie solution
+
+    See discussion in Bohren & Huffman p. 120.
+    The output of this function omits the prefactor of 4/(x^2 Q_sca).
+    '''
+    # axis -1 (last axis) is order axis
+    lmax = al.shape[-1]
+    l = np.arange(lmax) + 1
+    selfterm = (l[:-1] * (l[:-1] + 2.) / (l[:-1] + 1.) *
+                np.real(al[..., :-1] * np.conj(al[..., 1:]) +
+                        bl[..., :-1] * np.conj(bl[..., 1:]))).sum(axis=-1)
+    crossterm = ((2. * l + 1.)/(l * (l + 1)) *
+                 np.real(al * np.conj(bl))).sum(axis=-1)
+    return selfterm + crossterm
 
 
 def _incident_power_factor(u):
@@ -1244,209 +1400,70 @@ def _cross_sections_complex_medium_sudiarta(al, bl, x):
     return cscat, cext, cabs
 
 
-def integrate_intensity(dscat, thetas, kd=None, *, polarization, phis=None,
-                        phi_min=0.0, phi_max=2*np.pi):
-    """
-    Calculates the scattering cross section by integrating the differential
-    scattered intensity. If the medium is absorbing, kd should be specified.
-    Choosing the right distance is essential in an absorbing medium because the
-    differential scattering intensities decrease with increasing distance.
-    The integration is done over scattering angles theta and azimuthal angles
-    phi using the trapezoid rule.
+# Angular functions
 
-    The intensity can be given in two forms:
+def _pis_and_taus(nstop, thetas):
+    """Calculate angular functions pi_n and tau_n for n = 1, ..., nstop at an
+    array of scattering angles by upward recurrence.
 
-    -   As a function of theta only (phis is None). The intensity must be for
-        unpolarized light, which does not depend on phi, and the integral over
-        phi from phi_min to phi_max is done analytically. For polarized light,
-        the intensity depends on phi, and when that dependency is not captured
-        in dscat, a ValueError is raised.
-    -   As a function of theta and phi, with azimuthal angles phis. The
-        integral over phi is done numerically. Use this form for polarized
-        light.
+    From B&H eq. 4.47, the recurrence for pi_n is
+
+        pi_n = (2*n - 1)/(n - 1) mu pi_{n-1} - n/(n - 1) pi_{n-2}
+
+    starting from pi_0 = 0 and pi_1 = 1, where mu = cos(theta), and
+
+        tau_n = n mu pi_n - (n + 1) pi_{n-1}
 
     Parameters
     ----------
-    dscat : array-like with shape (..., num_thetas, [num_phis], 2)
-        components of the differential scattered intensity, as returned by
-        calc_ang_scat(), polarized parallel and perpendicular to the scattering
-        plane. The scattering plane contains the incident and scattered
-        directions, so it rotates with phi. The sum of the two components is
-        the scattered intensity.
-    thetas : array-like, shape ([angle_leading_dims], num_thetas)
-        scattering angles
-    kd : float or array-like, shape (...) (default None)
-        wavevector in medium times distance (from the center of the particle)
-        at which to integrate intensity
-    polarization : UNPOLARIZED or 2-tuple (required keyword argument)
-        polarization state of the incident light for which dscat was
-        calculated: either UNPOLARIZED or a Jones vector (E_x, E_y)
-    phis : None or ndarray, shape ([angle_leading_dims], num_phis)
-        azimuthal angles. The integral over phi covers only the range of
-        phis, so to integrate over all azimuthal angles, phis should run from
-        0 to 2*pi inclusive.
-    phi_min : float
-        minimum azimuthal angle, default set to 0. Used only if phis is None
-    phi_max : float
-        maximum azimuthal angle, default set to 2*pi. Used only if phis is None
+    nstop : int
+        maximum order
+    thetas : ndarray, shape ([angle_leading_dims], num_thetas)
+        scattering angles, in radians (see the notes on array dimensions
+        in the module docstring)
 
     Returns
     -------
-    ndarray : shape (...)
-        scattering cross section over the range of angles integrated, for the
-        given incident polarization state.  If the range covers all angles,
-        this is the total scattering cross section (accuracy depends on
-        quadrature)
+    pis, taus : ndarray
+        angular functions, each with shape [shape of thetas] + (nstop,)
 
     Notes
     -----
-    Returns dimensionless cross-sections.  Multiply these by 1/|k|^2
-    (1/np.abs(k)**2) to recover the dimensional cross-sections.
+    Upward recurrence should be stable. Bohren and Huffman say that the angular
+    functions "appear to pose no particular computational problems--at least no
+    one has complained about them in print" (p. 94).
+
+    This function used to use scipy's `legendre_p_all()` with `diff_n=1` to
+    calculate the pi_n. But the recurrence relations are around 5x faster (even
+    though they are not vectorized over order), possibly because
+    `legendre_p_all()` is a general-purpose method that doesn't optimize for
+    Mie calculations, as we do here.
 
     """
-    _check_polarization(polarization)
-    dscat = np.asarray(dscat)
-    thetas = np.asarray(thetas)
-    num_thetas = thetas.shape[-1]
+    # nstop may be passed as an array; use its largest value, as an integer
+    nstop = int(np.max(nstop))
 
-    # the scattered intensity is the sum of the two components
-    intensity = np.sum(dscat, axis=-1)
+    thetas = _check_angles(thetas, "thetas")
+    mu = np.cos(thetas)
 
-    if phis is not None:
-        phis = _check_angles(phis, "phis")
-        if dscat.shape[-3:-1] != (num_thetas, phis.shape[-1]):
-            raise ValueError("If phis are given, dscat must have shape "
-                             "(..., num_thetas, num_phis, 2)")
-        # integrate over phi, the last axis of the intensity.  The axis we add
-        # to phis corresponds to theta
-        integrand = np.trapezoid(intensity, x=phis[..., np.newaxis, :],
-                                 axis=-1)
-    else:
-        if dscat.shape[-2] != num_thetas:
-            raise ValueError("If phis are not given, dscat must have shape "
-                             "(..., num_thetas, 2)")
-        if not _is_unpolarized(polarization):
-            raise ValueError("phis must be specified for polarized light")
-        # the intensity for unpolarized light does not depend on phi
-        integrand = intensity * (phi_max - phi_min)
+    # put the order axis first, so that pis[n] (all angles for one order) is
+    # contiguous in memory and each step writes a contiguous block. We move the
+    # order axis to the last axis at the end.
+    pis = np.empty((nstop + 1,) + thetas.shape)
+    pis[0] = 0.0
+    pis[1] = 1.0
+    for n in range(2, nstop + 1):
+        pis[n] = ((2*n - 1) * mu * pis[n-1] - n*pis[n-2]) / (n-1)
 
-    # integrate diff. cross-sections over theta using Jacobian
-    integrand = integrand * np.abs(np.sin(thetas))
-    # shape of integrand is (..., num_thetas)
-    sigma = np.trapezoid(integrand, x=thetas, axis=-1)
+    # Now calculate tau_n. We set up an array of orders n = 1, ..., nstop. pis
+    # has shape (nstop+1,) + thetas.shape, so n needs shape (nstop, 1, 1, ...),
+    # with one trailing axis of length 1 per axis of thetas, to broadcast along
+    # the order axis
+    n = np.arange(1, nstop+1).reshape((-1,) + (1,)*thetas.ndim)
+    taus = n * mu * pis[1:] - (n + 1) * pis[:-1]
 
-    # divide by 2F(u), where u = 2 Im(kd), to account for the attenuation of
-    # the incident light across the sphere (see Sudiarta and Chylek (2001), eq
-    # 10, and _incident_power_factor())
-    if kd is not None:
-        # kd must not have more dimensions than sigma; a trailing axis would
-        # broadcast against it
-        if np.ndim(kd) > np.ndim(sigma):
-            raise ValueError("kd must be a scalar or have shape (...), the "
-                             "leading dimensions of dscat; see the docstring "
-                             "of mie.py")
-        kd = np.asarray(kd)
-        sigma = sigma / (2*_incident_power_factor(2*kd.imag))
-
-    return sigma
-
-
-def amplitude_scattering_matrix(m, x, thetas):
-    """Calculates the elements S1 and S2 of the amplitude scattering matrix
-    for a sphere.
-
-    Elements of the amplitude scattering matrix are arranged as:
-    [S2  S3]
-    [S4  S1]
-
-    For a sphere, the amplitude scattering matrix is diagonal (S3 = S4 = 0) in
-    the scattering-plane basis, so that the components of the scattered field
-    are proportional to S2 E_par and S1 E_perp, where E_par and E_perp are the
-    components of the incident field (Bohren and Huffman eq. 4.75).
-
-    Parameters
-    ----------
-    m : array-like, shape (..., num_layers)
-        relative refractive index, n_particle/n_medium (can be complex)
-    x : array-like, shape (..., num_layers)
-        size parameter
-    thetas : array-like, shape ([angle_leading_dims], num_thetas)
-        scattering angles, in radians
-
-    Returns
-    -------
-    S1, S2 : tuple of ndarrays, each with shape (..., num_thetas)
-        amplitude scattering matrix elements for values in all leading axes
-        (e.g. wavelengths) and values of theta.
-
-    """
-    # calculate n-array
-    nstop = _nstop(np.max(x))
-    n = np.arange(nstop)+1.
-    prefactor = (2*n + 1) / (n*(n + 1))
-
-    # calculate mie coefficients
-    coeffs = _scatcoeffs(m, x, nstop)
-
-    return _amplitude_scattering_matrix(nstop, prefactor, coeffs, thetas)
-
-
-def _check_m_and_x(m, x):
-    """Raises ValueError if m and x do not follow the conventions on array
-    dimensions in the docstring of mie.py: they must have at least 2 dimensions
-    and the same number of layers. Also raises ValueError if any size
-    parameter has a real part that is zero or negative, which pymie does not
-    support.
-
-    """
-    if np.ndim(m) < 2 or np.ndim(x) < 2:
-        raise ValueError("m and x must have at least 2 dimensions; see the "
-                         "docstring of mie.py")
-    if np.shape(m)[-1] != np.shape(x)[-1]:
-        raise ValueError("length of the last axis (which represents number "
-                         "of layers) must be the same for m and x")
-    if np.any(np.real(x) <= 0):
-        raise ValueError("size parameters must have positive real parts; "
-                         "for a layered sphere, omit any layer of zero size")
-
-
-def _check_angles(angles, name):
-    """Returns `angles` (thetas or phis, according to name) as an array, and
-    raises ValueError if it has no angle axis, as required by the conventions
-    on array dimensions in the docstring of mie.py.
-
-    """
-    angles = np.asarray(angles)
-    if angles.ndim == 0:
-        raise ValueError(f"{name} must have an angle axis; see the docstring "
-                         "of mie.py")
-    return angles
-
-
-def _check_polarization(polarization):
-    """Validate polarization and raise ValueError if it is not UNPOLARIZED or a
-    nonzero Jones vector (E_x, E_y)
-
-    """
-    if isinstance(polarization, str):
-        if polarization != UNPOLARIZED:
-            # !r in the f-string means to output repr(). Shows quotes and raw
-            # escape characters if present
-            raise ValueError(f"Unknown polarization {polarization!r}; must be "
-                             "UNPOLARIZED or a Jones vector (E_x, E_y)")
-        return
-    try:
-        e_x, e_y = polarization
-    except (TypeError, ValueError):
-        raise ValueError(f"Polarization {polarization!r} must be UNPOLARIZED "
-                          "or a Jones vector (E_x, E_y)")
-    if np.abs(e_x)**2 + np.abs(e_y)**2 == 0:
-        raise ValueError("Jones vector must be nonzero")
-
-
-def _is_unpolarized(polarization):
-    """True if polarization is UNPOLARIZED, False if it is a Jones vector"""
-    return isinstance(polarization, str) and polarization == UNPOLARIZED
+    # move order axis to the end
+    return np.moveaxis(pis[1:], 0, -1), np.moveaxis(taus, 0, -1)
 
 
 def _amplitude_scattering_matrix(n_stop, prefactor, coeffs, thetas):
