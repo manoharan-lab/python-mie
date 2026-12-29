@@ -943,14 +943,6 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     return hans, rbns
 
 
-# can delete once references to _scatcoeffs_multi() in structcol are changed to
-# _scatcoeffs()
-def _scatcoeffs_multi(marray, xarray, nstop=None, eps1=DEFAULT_EPS1,
-                      eps2=DEFAULT_EPS2):
-    """Deprecated: use `_scatcoeffs()`, which handles multilayer spheres."""
-    return _scatcoeffs(marray, xarray, nstop, eps1, eps2)
-
-
 def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     """Calculate internal Mie coefficients c_n and d_n given relative index,
     size parameter, and maximum order of expansion.
