@@ -14,15 +14,24 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Tests the Mie reference implementation built using the arbitrary-precision
+"""Tests the Mie reference implementation built using the arbitrary-precision
 special functions in mpmath.  Requires mpmath to be installed.
+
+Because the reference implementation works at 30 digits of precision, its own
+rounding errors are of order 1e-30. Where a test compares quantities calculated
+at 30 digits, we use a tolerance of 1e-25, which leaves a margin for
+differences between mpmath versions. Where a test converts the results to
+double precision before comparing them, we use a tolerance of 1e-14 for exact
+relations, which leaves a margin above the rounding error of the conversion
+(eps = 2.2e-16). Tests in the Rayleigh limit compare to limiting forms, and the
+tolerance is set by the size of the neglected terms, as explained in each test.
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
    (with assistance from Claude Opus 5.5)
+
 """
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_less
+from numpy.testing import assert_allclose
 import pytest
 
 mpmath = pytest.importorskip("mpmath")
@@ -39,17 +48,16 @@ ZVALS = [0.1, 1.0, 10.0, 100.0, 1000.0, 1.2 + 1e-3j, 12.0 + 0.5j]
 # calculate once at all orders and for all values of z
 @pytest.fixture(scope="module")
 def reference_psi_xi():
-    """Calculate Riccati-Bessel functions from reference implementation and
-    convert to double precision.
+    """Calculate Riccati-Bessel functions from reference implementation at 30
+    digits of precision.
 
     """
     values = {}
     # raise precision to 30 digits
     with mpmath.workdps(30):
         for z in ZVALS:
-            psi, xi = mie_reference.riccati_psi_xi(mpmath.mpmathify(z), NSTOP)
-            values[z] = (np.array(psi, dtype=complex),
-                         np.array(xi, dtype=complex))
+            values[z] = mie_reference.riccati_psi_xi(mpmath.mpmathify(z),
+                                                     NSTOP)
     return values
 
 
@@ -61,8 +69,12 @@ def test_riccati_psi_xi_zeroth_order(reference_psi_xi, z):
         xi_0 = -i exp(iz)
     """
     psi, xi = reference_psi_xi[z]
-    assert_allclose(psi[0], np.sin(z), rtol=1e-14)
-    assert_allclose(xi[0], -1j * np.exp(1j * z), rtol=1e-14)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        assert mpmath.almosteq(psi[0], mpmath.sin(z),
+                               rel_eps=1e-25, abs_eps=0)
+        assert mpmath.almosteq(xi[0], -1j*mpmath.exp(1j*z),
+                               rel_eps=1e-25, abs_eps=0)
 
 
 @pytest.mark.parametrize("z", ZVALS)
@@ -73,8 +85,12 @@ def test_riccati_psi_xi_first_order(reference_psi_xi, z):
         xi_1 = -exp(iz) (1 + i/z)
     """
     psi, xi = reference_psi_xi[z]
-    assert_allclose(psi[1], np.sin(z)/z - np.cos(z), rtol=1e-14)
-    assert_allclose(xi[1], -np.exp(1j * z) * (1 + 1j/z), rtol=1e-14)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        assert mpmath.almosteq(psi[1], mpmath.sin(z)/z - mpmath.cos(z),
+                               rel_eps=1e-25, abs_eps=0)
+        assert mpmath.almosteq(xi[1], -mpmath.exp(1j*z)*(1 + 1j/z),
+                               rel_eps=1e-25, abs_eps=0)
 
 
 @pytest.mark.parametrize("z", ZVALS)
@@ -85,15 +101,15 @@ def test_riccati_psi_xi_recurrence(reference_psi_xi, z):
     We test psi_n and xi_n which are z times spherical Bessel functions
     """
     psi, xi = reference_psi_xi[z]
-    n = np.arange(1, NSTOP)
-    for f in (psi, xi):
-        f_nm1 = f[:-2]                  # f_{n-1}
-        f_np1 = f[2:]                   # f_{n+1}
-        rhs = (2*n + 1)/z * f[1:-1]     # (2n+1)/z f_n
-        residual = rhs - f_nm1 - f_np1
-        # normalize by the value at each n.  Note that this scaling will not
-        # work if z puts psi(z) or xi(z) near a zero of the function.
-        assert_array_less(np.abs(residual/f[1:-1]), 1e-12)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        for f in (psi, xi):
+            for n in range(1, NSTOP):
+                terms = (f[n-1], f[n+1], -(2*n + 1)/z * f[n])
+                # psi_n and xi_n vary by many orders of magnitude with n, so
+                # we normalize the residual to the largest of its three terms
+                scale = max(abs(term) for term in terms)
+                assert abs(sum(terms))/scale < 1e-25
 
 
 def test_scatcoeffs_index_matched():
@@ -142,6 +158,8 @@ def test_scatcoeffs_small_x(m):
     with mpmath.workdps(30):
         a, _ = mie_reference.scatcoeffs(m, x, 1)
         a1_expected = -1j * 2 * x**3 / 3 * (m**2 - 1)/(m**2 + 2)
+    # The first correction to the Rayleigh result is of relative order x^2 =
+    # 1e-14. We set rtol=1e-12, 100 times higher.
     assert_allclose(complex(a[0]), complex(a1_expected), rtol=1e-12)
 
 
@@ -180,6 +198,9 @@ def test_efficiencies_small_x(m):
         qabs_expected = 4 * x * cm_factor.imag
         qext_expected = qsca_expected + qabs_expected
         qback_expected = x**4 / mpmath.pi * abs(cm_factor)**2
+    # The first corrections to the Rayleigh results are of relative order x^2
+    # = 1e-14, and g is of order x^2. We set the tolerances to 1e-12, 100 times
+    # higher.
     assert_allclose(float(qsca), float(qsca_expected), rtol=1e-12)
     assert_allclose(float(qext), float(qext_expected), rtol=1e-12)
     assert_allclose(float(qback), float(qback_expected), rtol=1e-12)
@@ -377,5 +398,140 @@ def test_amplitude_scattering_matrix_small_x(m, theta):
         a_1 = -mpmath.mpc(0, 2)/3 * x**3 * (m**2 - 1)/(m**2 + 2)
         S1_expected = mpmath.mpf(3)/2 * a_1
         S2_expected = mpmath.mpf(3)/2 * a_1 * mpmath.cos(theta)
+    # The first correction to the Rayleigh result is of relative order x^2 =
+    # 1e-14. We set rtol=1e-12, 100 times higher.
     assert_allclose(complex(S1), complex(S1_expected), rtol=1e-12)
     assert_allclose(complex(S2), complex(S2_expected), rtol=1e-12)
+
+
+class TestScatcoeffsLayered:
+    """Tests of the scattering coefficients for layered spheres in limits where
+    they reduce to those of a homogeneous sphere, and in the Rayleigh limit.
+
+    """
+    def test_index_matched(self):
+        """Test that scattering coefficients go to zero when every layer is
+        index-matched to the medium
+
+        """
+        with mpmath.workdps(30):
+            # three layers, all with m=1
+            m = [mpmath.mpf(1)]*3
+            x = [mpmath.mpf(3), mpmath.mpf(6), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+        assert_allclose(np.array(a, dtype=complex), 0, atol=1e-14)
+        assert_allclose(np.array(b, dtype=complex), 0, atol=1e-14)
+
+    @pytest.mark.parametrize("m_layer", [1.5, 1.5 + 0.1j])
+    def test_shell_matched_to_core(self, m_layer):
+        """Test that a sphere whose layers all have the same index has the
+        same coefficients as a homogeneous sphere of the outer size
+
+        """
+        with mpmath.workdps(30):
+            # three layers, all same index
+            m = [mpmath.mpmathify(m_layer)]*3
+            x = [mpmath.mpf(3), mpmath.mpf(6), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+            a_homog, b_homog = mie_reference.scatcoeffs(m[-1], x[-1], NSTOP)
+        assert_allclose(np.array(a, dtype=complex),
+                        np.array(a_homog, dtype=complex), rtol=1e-14)
+        assert_allclose(np.array(b, dtype=complex),
+                        np.array(b_homog, dtype=complex), rtol=1e-14)
+
+    @pytest.mark.parametrize("m_core", [1.5, 1.5 + 0.1j])
+    def test_shell_matched_to_medium(self, m_core):
+        """Test that a shell index-matched to the medium does not change the
+        coefficients of the core, since the coefficients are defined with
+        respect to the center of the sphere. We raise the working precision
+        because the coefficients at high orders are much smaller than
+        psi_n/xi_n at the outer surface, so that the reference implementation
+        loses digits (see the docstring of scatcoeffs_layered()). Claude tested
+        at different precisions and found that 30 digits were not enough and 50
+        were.
+
+        """
+        with mpmath.workdps(50):
+            # core with index-matched shell has m = [m_core, 1]
+            m = [mpmath.mpmathify(m_core), mpmath.mpf(1)]
+            x = [mpmath.mpf(5), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+            # homogeneous sphere calculation uses only values for core
+            a_homog, b_homog = mie_reference.scatcoeffs(m[0], x[0], NSTOP)
+        assert_allclose(np.array(a, dtype=complex),
+                        np.array(a_homog, dtype=complex), rtol=1e-14)
+        assert_allclose(np.array(b, dtype=complex),
+                        np.array(b_homog, dtype=complex), rtol=1e-14)
+
+    def test_no_absorption(self):
+        """Test that scattering coefficients obey the relations
+            Re(a_n) = |a_n|^2
+            Re(b_n) = |b_n|^2
+        when no layer absorbs (see test_scatcoeffs_no_absorption())
+
+        """
+        with mpmath.workdps(30):
+            # three-layer particle, with real m for each layer
+            m = [mpmath.mpf(1.2), mpmath.mpf(1.5), mpmath.mpf(1.33)]
+            x = [mpmath.mpf(3), mpmath.mpf(8), mpmath.mpf(10)]
+            a, b = mie_reference.scatcoeffs_layered(m, x, NSTOP)
+        a = np.array(a, dtype=complex)
+        b = np.array(b, dtype=complex)
+        assert_allclose(np.real(a), np.abs(a)**2, rtol=1e-14)
+        assert_allclose(np.real(b), np.abs(b)**2, rtol=1e-14)
+
+    @pytest.mark.parametrize("m_core, m_shell",
+                             [(1.5, 1.2), (1.5 + 0.1j, 0.5 + 2j)])
+    def test_small_x(self, m_core, m_shell):
+        """Test that a_1 for a coated sphere reduces to the Rayleigh result in
+        the limit of small x. From B&H eq. 5.36, the polarizability of a coated
+        sphere with outer radius b, relative to 4 pi b^3, is
+
+                    (e2 - 1)(e1 + 2e2) + f (e1 - e2)(1 + 2e2)
+            alpha = -------------------------------------------,
+                    (e2 + 2)(e1 + 2e2) + f (2e2 - 2)(e1 - e2)
+
+        where e1 and e2 are the relative permittivities of the core and shell
+        and f is the volume fraction of the core. Then, as in
+        test_scatcoeffs_small_x(),
+
+            a_1 = -i 2x^3/3 alpha
+
+        """
+        with mpmath.workdps(30):
+            m1 = mpmath.mpmathify(m_core)
+            m2 = mpmath.mpmathify(m_shell)
+            # both core and shell must be much smaller than the wavelength
+            x = [mpmath.mpf(5e-8), mpmath.mpf(1e-7)]
+            a, _ = mie_reference.scatcoeffs_layered([m1, m2], x, 1)
+            e1, e2 = m1**2, m2**2
+            f = (x[0]/x[1])**3
+            alpha = (((e2 - 1)*(e1 + 2*e2) + f*(e1 - e2)*(1 + 2*e2)) /
+                     ((e2 + 2)*(e1 + 2*e2) + f*(2*e2 - 2)*(e1 - e2)))
+            a1_expected = -1j * 2 * x[1]**3 / 3 * alpha
+        # We expect some departures from dipole scattering due to finite size
+        # of particle. The first correction to the Rayleigh result is of
+        # relative order x^2 = 1e-14.  We set rtol=1e-12, 100 times higher.
+        assert_allclose(complex(a[0]), complex(a1_expected), rtol=1e-12)
+
+    def test_small_x_invisible(self):
+        """Test that a_1 vanishes to leading order for a coated sphere with an
+        air core and a polystyrene coating in water, at the core volume
+        fraction f at which the coated sphere is invisible in the dipole limit
+        (Bohren and Huffman, section 5.4).
+
+        """
+        with mpmath.workdps(30):
+            m1 = 1/mpmath.mpf("1.33")
+            m2 = mpmath.mpf("1.59")/mpmath.mpf("1.33")
+            e1, e2 = m1**2, m2**2
+            f = -(e2 - 1)*(e1 + 2*e2)/((e1 - e2)*(1 + 2*e2))
+            x_outer = mpmath.mpf(1e-7)
+            # cbrt(f) is cube root: f^(1/3)
+            x = [mpmath.cbrt(f)*x_outer, x_outer]
+            a, _ = mie_reference.scatcoeffs_layered([m1, m2], x, 1)
+
+        # as in test_small_x(), x is small enough that corrections to the
+        # dipole limit, of relative order x^2, are far below the tolerance
+        assert_allclose(abs(complex(a[0])), 0,
+                        atol=1e-12 * 2*float(x_outer)**3/3)

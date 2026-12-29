@@ -97,6 +97,32 @@ class TestMultilayerEquivalence():
         assert_allclose(form_factor_multi, form_factor, rtol=0,
                         atol=1e-13*np.max(form_factor))
 
+    @pytest.mark.parametrize("x", [[2.0, 10*np.pi], [np.pi, 5.0]],
+                             ids=["shell at 10 pi", "core at pi"])
+    def test_index_matched_shell_at_multiple_of_pi(self, x):
+        """Tests that a sphere with a shell index-matched to the medium
+        scatters in the same way as the homogeneous core when the size
+        parameter of the core or of the shell is a multiple of pi. Because m =
+        1 in the shell, the Riccati-Bessel functions in the shell have the
+        size parameters of the core and the shell as arguments. At multiples
+        of pi, psi_0 = sin(x) vanishes, so this test checks that Q_n^l, a
+        ratio of psi_n/xi_n at these two arguments (Yang eq. 23), is accurate
+        there.
+
+        """
+        m = np.array([[1.15, 1.0]])
+        x = np.array([x])
+        nstop = mie._nstop(x[..., -1])
+        coeffs = mie._scatcoeffs(m[..., :1], x[..., :1], nstop)
+        coeffs_multi = mie._scatcoeffs(m, x, nstop)
+
+        # As in test_reduces_to_homogeneous(), the differences come from
+        # rounding errors, which accumulate over the ~70 terms of the series
+        # at x = 10 pi. We expect errors of order 70 eps ~ 2e-14 relative to
+        # the largest coefficient, and we allow 1e-13.
+        assert_allclose(coeffs_multi, coeffs, rtol=0,
+                        atol=1e-13*np.max(np.abs(coeffs)))
+
     def test_real_and_complex_index(self):
         """Tests that a real index ratio and a complex index ratio with zero
         imaginary part give identical results.
@@ -214,3 +240,65 @@ class TestMultilayerDroplets():
         # of order (|m| x_L / n)^2, the square of the phase change across one
         # layer, or about 0.03 for n = 900.
         assert_allclose((q_n - q_2n)/(q_2n - q_4n), 4, rtol=0.05)
+
+
+class TestInvisibleCoatedSphere():
+    """Tests of a coated sphere that is invisible in the dipole limit. As
+    Bohren and Huffman note (section 5.4), their eq. 5.36 for the
+    polarizability of a coated sphere "implies that a homogeneous spherical
+    particle will be invisible (i.e., alpha = 0) if it is coated with a
+    material such that the numerator in (5.36) vanishes." With e1 and e2 the
+    relative permittivities of the core and coating and f the volume fraction
+    of the core, the numerator is
+
+        (e2 - 1)(e1 + 2e2) + f (e1 - e2)(1 + 2e2),
+
+    which vanishes at f = 0.441 for an air core and a polystyrene coating in
+    water. A finite-sized particle that satisfies this constraint is invisible
+    to leading order: a_1 is of order x^5 rather than x^3, so the scattering
+    cross section scales as x^10 rather than x^6.
+
+    """
+    m = np.array([[1/1.33, 1.59/1.33]])
+    eps_core, eps_coating = m[0]**2
+    f = (-(eps_coating - 1)*(eps_core + 2*eps_coating)
+         / ((eps_core - eps_coating)*(1 + 2*eps_coating)))
+
+    def test_dipole_coefficient_vanishes(self):
+        """Test that the particle is invisible in the dipole limit. There, a_1
+        = -i (2x^3/3) beta for a homogeneous sphere (B&H section 5.1), where
+        beta = alpha/(4 pi a^3) is the normalized polarizability (B&H section
+        5.2). For the coated sphere, beta is replaced by alpha/(4 pi b^3) from
+        B&H eq. 5.36. Therefore, alpha = 0 means that a_1/(2x^3/3) goes to zero
+        as x goes to zero. We use x = 1e-7.
+
+        """
+        x_outer = 1e-7
+        x = np.array([[self.f**(1/3)*x_outer, x_outer]])
+        a, _ = mie._scatcoeffs(self.m, x, 1)
+        # a has shape (1, nstop): one particle, orders n = 1, ..., nstop
+        a_1 = a[0, 0]
+        # Rounding m and f to double precision changes beta by an amount of
+        # order eps, and therefore a_1 by an amount of order eps (2x^3/3).
+        # Corrections to the dipole limit are of relative order x^2 = 1e-14.
+        # We set the tolerance to 1e-12 (2x^3/3), 100 times higher than the
+        # corrections.
+        assert_allclose(abs(a_1), 0, atol=1e-12 * 2*x_outer**3/3)
+
+    @pytest.mark.parametrize("x_outer", [1e-2, 1e-4])
+    def test_extinction_equals_scattering(self, x_outer):
+        """Test that the extinction efficiency equals the scattering efficiency.
+        Because the scattering cross section scales as x^10, this is the most
+        stringent version of test_mie.test_lossless_extinction_equals_
+        scattering(): an error in the imaginary parts of the coefficients
+        that acts like absorption is large compared to the scattering.
+
+        """
+        x = np.array([[self.f**(1/3)*x_outer, x_outer]])
+        qscat, qext, _ = mie.calc_efficiencies(self.m, x)
+        # As in test_mie.test_lossless_extinction_equals_scattering(), Q_ext
+        # and Q_sca should agree to the rounding error of evaluating the
+        # series, a relative error of order eps per term, however small the
+        # efficiencies are. Here there are only a few terms, and we allow
+        # 1e-13, as in that test.
+        assert_allclose(qext, qscat, rtol=1e-13)

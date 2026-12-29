@@ -795,6 +795,43 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     multilayer sphere, `_multilayer_h()` calculates H_n^a and H_n^b in the
     outer layer using the recurrence over layers discussed by Yang.
 
+    At small x, the numerator of Yang eq. 15 for b_n is a small difference of
+    two large terms. To avoid this cancellation, we eliminate psi_{n-1} and
+    zeta_{n-1} using the recurrence relation for spherical Bessel functions
+    (and, by extension, the Riccati-Bessel functions) from B&H eq. 4.11:
+    f_{n-1} = (2n+1)/x f_n - f_{n+1}, which gives
+
+        b_n = (psi_{n+1} - G_n psi_n) / (zeta_{n+1} - G_n zeta_n),
+
+    where G_n = (n+1)/x - m H_n^b, with m and x for the outer layer, and Yang's
+    zeta_n is xi_n in B&H notation. For a homogeneous sphere, H_n^b = D_n(mx)
+    (Yang eq. 13a). From the relations
+
+        D_n(z) = (n+1)/z - psi_{n+1}(z)/psi_n(z) and
+        D_{n+1}(z) = psi_n(z)/psi_{n+1}(z) - (n+1)/z,
+
+    which can be derived from Yang eq. 9, the derivative relation for
+    spherical Bessel functions, and the recurrence above, we have
+
+        G_n = m psi_{n+1}(mx)/psi_n(mx) = m/(D_{n+1}(mx) + (n+1)/(mx)),
+
+    which involves no subtraction (G_n is m times the bracketed term in the
+    downward recurrence for D_n, so we take it before the subtraction that
+    gives D_n). The cost is one extra order of each of D_n, psi, and xi.
+
+    For a multilayer sphere, G_n = m R_n^b, where `_multilayer_h()` calculates
+    R_n^b = (n+1)/(mx) - H_n^b by recurrence over layers, also without
+    subtraction (see the Notes there).
+
+    If no layer absorbs, H_n^a and G_n are real, but `_multilayer_h()`
+    calculates them from complex quantities such as xi_n and Q_n^l, so they
+    have imaginary parts of relative size of order eps from rounding. Because
+    these act like absorption, as described in the docstring of
+    `mie_specfuncs.riccati_psi_xi()`, we set them to zero when no layer
+    absorbs. The condition is Im(m_l x_l) = 0 for every layer, because m_l x_l
+    is the vacuum wavenumber times the index of layer l times its radius,
+    whereas m_l itself is complex if the medium absorbs.
+
     References
     ----------
     [1] W. Yang, "Improved recursive algorithm for light scattering by a
@@ -808,33 +845,49 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         nstop = _nstop(np.max(x))
 
     if m.shape[-1] == 1:
-        # homogeneous sphere: H_n^a = H_n^b = D_n(mx)
+        # homogeneous sphere: H_n^a = H_n^b = D_n(mx), for n = 0, ..., nstop.
+        # We also need D_{nstop+1} to calculate G_n (see Notes)
         z = (m * x)[..., 0]     # remove unneeded layer axis
-        ha = mie_specfuncs.dn_1_down(z, nstop + 1, nstop,
-                                     mie_specfuncs.lentz_dn1(z, nstop + 1,
+        dn = mie_specfuncs.dn_1_down(z, nstop + 2, nstop + 1,
+                                     mie_specfuncs.lentz_dn1(z, nstop + 2,
                                                              eps1, eps2))
-        hb = ha
+
+        # n + 1 for orders n = 1, ..., nstop (see Notes for why n+1)
+        n_plus_1 = np.arange(2, nstop + 2)
+
+        ha = dn[..., :-1]
+        gn = m/(dn[..., 2:] + n_plus_1/z[..., np.newaxis])
     else:
         if m.size != x.size:
             raise ValueError("Arrays of layer indices and size parameters "
                              "must have the same dimensions")
         m = m.astype(complex)
         x = x.astype(complex)
-        ha, hb = _multilayer_h(m, x, nstop, eps1, eps2)
+        # G_n = (n+1)/x - m H_n^b = m R_n^b in the outer layer (see Notes
+        # of `_multilayer_h()`)
+        ha, rb = _multilayer_h(m, x, nstop, eps1, eps2)
+        gn = m[..., -1:]*rb[..., 1:]
+
+        # Remove the small imaginary parts that H_n^a and G_n acquire from
+        # rounding, if no layer absorbs. In that case, H_n^a and G_n should be
+        # purely real (see Notes).
+        lossless = np.all(np.imag(m*x) == 0, axis=-1, keepdims=True)
+        ha = np.where(lossless, np.real(ha), ha)
+        gn = np.where(lossless, np.real(gn), gn)
 
     # index and size parameter of the outer layer, keeping the layer axis for
     # broadcasting against the order axis
     m_outer = m[..., -1:]
     x_outer = x[..., -1:]
-    psi, xi = mie_specfuncs.riccati_psi_xi(x_outer, nstop)
+    psi, xi = mie_specfuncs.riccati_psi_xi(x_outer, nstop + 1)
 
-    # Yang eqs. 14 and 15 (B&H eq. 4.88) for orders n = 1, ..., nstop, with
-    # psi and xi also needed at n-1
+    # Yang eq. 14 (B&H eq. 4.88) for a_n and the rearranged form of Yang eq.
+    # 15 for b_n (see Notes), for orders n = 1, ..., nstop, with psi and xi
+    # also needed at n-1 and n+1
     n_over_x = np.arange(1, nstop + 1) / x_outer
-    psi_n, psi_nm1 = psi[..., 1:], psi[..., :-1]
-    xi_n, xi_nm1 = xi[..., 1:], xi[..., :-1]
+    psi_nm1, psi_n, psi_np1 = psi[..., :-2], psi[..., 1:-1], psi[..., 2:]
+    xi_nm1, xi_n, xi_np1 = xi[..., :-2], xi[..., 1:-1], xi[..., 2:]
     fa = ha[..., 1:]/m_outer + n_over_x
-    fb = hb[..., 1:]*m_outer + n_over_x
 
     # In a vectorized calculation, nstop is set by the largest x. For a much
     # smaller x, xi_n can overflow at orders far above that element's own
@@ -844,19 +897,20 @@ def _scatcoeffs(m, x, nstop=None, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     # smallest floating-point number, so we set them to zero
     with np.errstate(over="ignore", invalid="ignore"):
         denominator_a = fa*xi_n - xi_nm1
-        denominator_b = fb*xi_n - xi_nm1
+        denominator_b = xi_np1 - gn*xi_n
         an = np.where(np.isfinite(denominator_a),
                       (fa*psi_n - psi_nm1) / denominator_a, 0)
         bn = np.where(np.isfinite(denominator_b),
-                      (fb*psi_n - psi_nm1) / denominator_b, 0)
+                      (psi_np1 - gn*psi_n) / denominator_b, 0)
 
-    # coefficient array has shape (2, ..., nstop)
+    # coefficient array has shape (2, ..., nstop), for orders n = 1, ..., nstop
     return np.array([an, bn])
 
 
 def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
-    """Calculate the functions H_n^a and H_n^b in the outer layer of a
-    multilayer sphere, by recurrence over layers (Yang [1]_ eqs. 24 and 25).
+    """Calculate the function H_n^a and the quantity R_n^b = (n+1)/z - H_n^b,
+    where z = m x, in the outer layer of a multilayer sphere, by recurrence
+    over layers (Yang [1]_ eqs. 24 and 25).
 
     Parameters
     ----------
@@ -873,8 +927,38 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
 
     Returns
     -------
-    hans, hbns : ndarray (complex), each with shape (..., nstop+1)
-        H_n^a and H_n^b in the outer layer for n = 0, ..., nstop
+    hans, rbns : ndarray (complex), each with shape (..., nstop+1)
+        H_n^a and R_n^b in the outer layer for n = 0, ..., nstop
+
+    Notes
+    -----
+    At small x, H_n^b is close to (n+1)/z, and in Yang eqs. 28 and 29,
+    Gtilde_1 and Gtilde_2 are differences of terms that are each close to
+    (n+1)/x_{l-1}. So that `_scatcoeffs()` can calculate b_n without these
+    cancellations (see the Notes there), we carry R_n^b through the recurrence
+    instead of H_n^b. Writing H_n^b in layer l-1 as
+
+        (n+1)/(m_{l-1} x_{l-1}) - R_n^b
+
+    and the logarithmic derivatives as
+
+        D_n(z) = (n+1)/z - f_{n+1}(z)/f_n(z),
+
+    where f_n is psi_n for D_n^1 and xi_n for D_n^3, the terms in
+    (n+1)/x_{l-1} cancel exactly in Yang eqs. 28 and 29, leaving
+
+        Gtilde_1 = m_l psi_{n+1}(z_1)/psi_n(z_1) - m_{l-1} R_n^b,
+        Gtilde_2 = m_l xi_{n+1}(z_1)/xi_n(z_1) - m_{l-1} R_n^b,
+
+    where z_1 = m_l x_{l-1}. Then, subtracting Yang eq. 25 from (n+1)/z_2,
+    where z_2 = m_l x_l, gives R_n^b in layer l:
+
+        R_n^b = [Gtilde_2 psi_{n+1}(z_2)/psi_n(z_2)
+                 - Q_n^l Gtilde_1 xi_{n+1}(z_2)/xi_n(z_2)]
+                / (Gtilde_2 - Q_n^l Gtilde_1).
+
+    In the core, R_n^b = psi_{n+1}(m_1 x_1)/psi_n(m_1 x_1). The ratios of
+    Riccati-Bessel functions come from `mie_specfuncs.riccati_ratios()`.
 
     References
     ----------
@@ -889,25 +973,35 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     # m_l x_l
     z2 = marray[..., 1:] * xarray[..., 1:]
 
-    # Calculate logarithmic derivatives for the core and for z1 and z2 in one
-    # call to share the loops over order.  Each element of the result has shape
-    # (..., 2*nlayers - 1, nstop+1)
+    # Calculate ratios of Riccati-Bessel functions for the core and for z1 and
+    # z2 in one call to share the loops over order, and logarithmic
+    # derivatives from the ratios as in `mie_specfuncs.log_der_13()`.  Each
+    # array has shape (..., 2*nlayers - 1, nstop+1)
     z_all = np.concatenate([marray[..., :1] * xarray[..., :1], z1, z2],
                            axis=-1)
-    d1_all, d3_all = mie_specfuncs.log_der_13(z_all, nstop, eps1, eps2)
+    psi_ratio_all, xi_ratio_all = mie_specfuncs.riccati_ratios(z_all, nstop,
+                                                               eps1, eps2)
+    n_plus_1_over_z = np.arange(1, nstop + 2) / z_all[..., np.newaxis]
+    d1_all = n_plus_1_over_z - psi_ratio_all
+    d3_all = n_plus_1_over_z - xi_ratio_all
 
-    # initialize H_n^a and H_n^b in the core (see eqs. 12a and 13a)
+    # initialize H_n^a and R_n^b in the core (see eqs. 12a and 13a, and Notes)
     # atleast_2d gives a leading axis of length 1 to unvectorized inputs, so
     # that output shapes match those of _scatcoeffs() for homogeneous spheres
     hans = np.atleast_2d(d1_all[..., 0, :])
-    hbns = hans
+    rbns = np.atleast_2d(psi_ratio_all[..., 0, :])
     # derivatives for z1 and z2, each with shape (..., nlayers-1, nstop+1)
     derz1s = (d1_all[..., 1:nlayers, :], d3_all[..., 1:nlayers, :])
     derz2s = (d1_all[..., nlayers:, :], d3_all[..., nlayers:, :])
 
-    # pre-calculate ratio Q_n^l for all layers
-    # Qratio returns array with shape (..., nlayers-1, nstop+1)
-    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, dns1 = derz1s, dns2 = derz2s)
+    # pre-calculate ratio Q_n^l for all layers from the ratios of
+    # Riccati-Bessel functions at z1 and z2. Qratio returns array with shape
+    # (..., nlayers-1, nstop+1)
+    ratios_z1 = (psi_ratio_all[..., 1:nlayers, :],
+                 xi_ratio_all[..., 1:nlayers, :])
+    ratios_z2 = (psi_ratio_all[..., nlayers:, :],
+                 xi_ratio_all[..., nlayers:, :])
+    Qnl_arr = mie_specfuncs.Qratio(z1, z2, nstop, ratios_z1, ratios_z2)
 
     # lay is l-1 (index on layers used by Yang)
     for lay in np.arange(1, nlayers):
@@ -919,24 +1013,30 @@ def _multilayer_h(marray, xarray, nstop, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
         dz1s0, dz1s1 = derz1s[0][..., lay-1, :], derz1s[1][..., lay-1, :]
         dz2s0, dz2s1 = derz2s[0][..., lay-1, :], derz2s[1][..., lay-1, :]
 
-        # calculate G1, G2, Gtilde1, Gtilde2 according to
-        # eqns 26-29
-        # using H^a_n and H^b_n from previous layer
+        # ratios of Riccati-Bessel functions at z1 and z2
+        psi_ratio_z1 = ratios_z1[0][..., lay-1, :]
+        xi_ratio_z1 = ratios_z1[1][..., lay-1, :]
+        psi_ratio_z2 = ratios_z2[0][..., lay-1, :]
+        xi_ratio_z2 = ratios_z2[1][..., lay-1, :]
+
+        # calculate G1, G2 according to eqs. 26 and 27, using H^a_n from
+        # previous layer, and Gtilde1, Gtilde2 from R^b_n from previous layer
+        # (see Notes)
         G1 = m * hans - mm1 * dz1s0
         G2 = m * hans - mm1 * dz1s1
-        Gt1 = mm1 * hbns - m * dz1s0
-        Gt2 = mm1 * hbns - m * dz1s1
+        Gt1 = m * psi_ratio_z1 - mm1 * rbns
+        Gt2 = m * xi_ratio_z1 - mm1 * rbns
 
         # calculate ratio Q_n^l for this layer
         Qnl = Qnl_arr[..., lay-1, :]
 
-        # now calculate H^a_n and H^b_n in current layer
-        # see eqns 24 and 25
+        # now calculate H^a_n (eq. 24) and R^b_n (see Notes) in current layer
         hans = (G2*dz2s0 - Qnl*G1*dz2s1) / (G2 - Qnl*G1)
-        hbns = (Gt2*dz2s0 - Qnl*Gt1*dz2s1) / (Gt2 - Qnl*Gt1)
+        rbns = ((Gt2*psi_ratio_z2 - Qnl*Gt1*xi_ratio_z2)
+                / (Gt2 - Qnl*Gt1))
         # repeat for next layer
 
-    return hans, hbns
+    return hans, rbns
 
 
 # can delete once references to _scatcoeffs_multi() in structcol are changed to
@@ -1079,12 +1179,19 @@ def _W0(radius, n_medium):
 
 
 def _nstop(x):
-    # Takes size parameter, outputs order to compute.  Previously used
-    # criterion from Wiscombe, Applied Optics 19, 1505 (1980):
-    #return (np.round(np.absolute(x+4.05*x**(1./3.)+2))).astype('int')
-    # now modified to use:
-    # Criterion for calculating near-field properties with exact Mie solutions
-    # (J. R. Allardice and E. C. Le Ru, Applied Optics, Vol. 53, No. 31 (2014).
+    """Takes size parameter, outputs order to compute.
+
+    We use the criterion of Allardice and Le Ru (Applied Optics 53, No. 31
+    (2014)). Although it was developed for near fields, it also gives more
+    accurate far-field quantities than Wiscombe's criterion (Applied Optics 19,
+    1505 (1980)), x + 4.05 x^(1/3) + 2, which leaves relative truncation errors
+    of up to about 1e-8 in Q_ext (with respect to our arbitrary-precision
+    reference implementation). The extra cost of the Allardice/Le Ru criterion
+    is small: at x = 1000 it adds about 7% more orders, and at small x, where
+    it roughly doubles the number of orders, there are few orders to begin
+    with.
+
+    """
     return (np.round(np.absolute(x+11*x**(1./3.)+1))).squeeze().astype('int')
 
 
@@ -1482,7 +1589,9 @@ def amplitude_scattering_matrix(m, x, thetas):
 def _check_m_and_x(m, x):
     """Raises ValueError if m and x do not follow the conventions on array
     dimensions in the docstring of mie.py: they must have at least 2 dimensions
-    and the same number of layers.
+    and the same number of layers. Also raises ValueError if any size
+    parameter has a real part that is zero or negative, which pymie does not
+    support.
 
     """
     if np.ndim(m) < 2 or np.ndim(x) < 2:
@@ -1491,6 +1600,9 @@ def _check_m_and_x(m, x):
     if np.shape(m)[-1] != np.shape(x)[-1]:
         raise ValueError("length of the last axis (which represents number "
                          "of layers) must be the same for m and x")
+    if np.any(np.real(x) <= 0):
+        raise ValueError("size parameters must have positive real parts; "
+                         "for a layered sphere, omit any layer of zero size")
 
 
 def _check_angles(angles, name):

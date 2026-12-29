@@ -201,11 +201,11 @@ class TestVectorizedSpecialFuncs():
     dn_1_down() :
         tested by `test_dn_1_down()`
     log_der_13() :
-        not tested explicitly but tested implicitly in `test_Qratio()` and in
-        testing of the multilayer scattering coefficients and internal
+        not tested explicitly but tested implicitly in testing of the internal
         scattering coefficients in `TestVectorizedUserFunctions`
-    Qratio() :
-        tested by `test_Qratio()`
+    riccati_ratios(), Qratio() :
+        not tested explicitly but tested implicitly in testing of the
+        multilayer scattering coefficients in `TestVectorizedUserFunctions`
     R_psi() :
         tested by `test_R_psi()`
 
@@ -296,68 +296,6 @@ class TestVectorizedSpecialFuncs():
         # elements. The following test should pass:
         assert_allclose(dn_vec, dn, rtol=self.rtol)
 
-    def test_Qratio(self, num_wavelen, num_layer):
-        """Tests that vectorized version of Qratio (without loop for up
-        recursion) works the same as loop version.  This test runs some of the
-        same code that is used to calculate the scattering coefficients for
-        multilayer particles.
-
-        """
-        def Qratio_loop(z1, z2, nstop, dns1, dns2):
-            # non-vectorized (loop-based) version of Qratio calculation, from
-            # previous version of pymie
-            d1z1 = dns1[0]
-            d3z1 = dns1[1]
-            d1z2 = dns2[0]
-            d3z2 = dns2[1]
-
-            # initialize according to Yang eqn. 34
-            a1 = np.real(z1)
-            a2 = np.real(z2)
-            b1 = np.imag(z1)
-            b2 = np.imag(z2)
-            qns = np.zeros(z1.shape + (nstop+1,), dtype=complex)
-            qns[..., 0] = (np.exp(-2.*(b2-b1)) *
-                           (np.exp(-1j*2.*a1)-np.exp(-2.*b1))
-                           / (np.exp(-1j*2.*a2) - np.exp(-2.*b2)))
-            for i in np.arange(1, nstop+1):
-                qns[..., i] = qns[..., i-1]* (((d3z1[..., i] + i/z1)
-                                               * (d1z2[..., i] + i/z2))
-                                              / ((d3z2[..., i] + i/z2)
-                                                 * (d1z1[..., i] + i/z1)))
-            return qns
-
-        m, x = mx(num_wavelen=num_wavelen, num_layer=num_layer,
-                  start_wavelen=self.mxargs["start_wavelen"],
-                  end_wavelen=self.mxargs["end_wavelen"], start_radius=850,
-                  end_radius=1000,
-                  start_n_particle=1.33,
-                  end_n_particle=1.59)
-
-        marray = np.atleast_1d(m).astype(complex)
-        xarray = np.atleast_1d(x).astype(complex)
-
-        nstop = mie._nstop(xarray.max())
-        # m_l x_{l-1}
-        z1 = marray[..., 1:] * xarray[..., :-1]
-        # # m_l x_l
-        z2 = marray[..., 1:] * xarray[..., 1:]
-
-        # pre-calculate logarithmic derivatives for all layers
-        derz1s = mie_specfuncs.log_der_13(z1, nstop)
-        derz2s = mie_specfuncs.log_der_13(z2, nstop)
-
-        # vectorized calculation of Q_n^l for all layers
-        Qnl_vec = mie_specfuncs.Qratio(z1, z2, nstop, dns1=derz1s, dns2=derz2s)
-        # non-vectorized (loop-based) calculation of Q_n^l
-        Qnl_loop = Qratio_loop(z1, z2, nstop, derz1s, derz2s)
-
-        assert_allclose(Qnl_vec.real, Qnl_loop.real, rtol=self.rtol)
-        # Use a different test to look at imaginary elements because the
-        # differences are pretty close to zero but can vary a lot in their
-        # magnitudes.
-        assert_allclose(np.abs(Qnl_vec.imag - Qnl_loop.imag), 0, atol=1e-10)
-
     def test_R_psi(self, num_wavelen, num_layer):
         """Tests that the up-recurrence in the calculation of the ratio of
         Riccati-Bessel functions can be done without a loop
@@ -386,9 +324,10 @@ class TestVectorizedSpecialFuncs():
                                        mie_specfuncs.lentz_dn1(z2, nmax + 1))
         output_vec = mie_specfuncs.R_psi(z1, z2, nmax, dnz1, dnz2)
 
-        # loop version of R_psi (from a previous version of pymie)
+        # loop version of the recurrence in R_psi (from a previous version of
+        # pymie), starting from the same psi_0(z1)/psi_0(z2)
         output = np.zeros(z1.shape + (nmax + 1,), dtype=complex)
-        output[..., 0] = np.sin(z1) / np.sin(z2)
+        output[..., 0] = output_vec[..., 0]
         for i in np.arange(1, nmax + 1):
             output[..., i] = output[..., i-1] * ((dnz2[..., i] + i / z2)
                                                  / (dnz1[..., i] + i / z1))
