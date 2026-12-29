@@ -14,12 +14,21 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Tests the Mie reference implementation built using the arbitrary-precision
+"""Tests the Mie reference implementation built using the arbitrary-precision
 special functions in mpmath.  Requires mpmath to be installed.
+
+Because the reference implementation works at 30 digits of precision, its own
+rounding errors are of order 1e-30. Where a test compares quantities calculated
+at 30 digits, we use a tolerance of 1e-25, which leaves a margin for
+differences between mpmath versions. Where a test converts the results to
+double precision before comparing them, we use a tolerance of 1e-14 for exact
+relations, which leaves a margin above the rounding error of the conversion
+(eps = 2.2e-16). Tests in the Rayleigh limit compare to limiting forms, and the
+tolerance is set by the size of the neglected terms, as explained in each test.
 
 .. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
    (with assistance from Claude Opus 5.5)
+
 """
 import numpy as np
 from numpy.testing import assert_allclose
@@ -149,6 +158,8 @@ def test_scatcoeffs_small_x(m):
     with mpmath.workdps(30):
         a, _ = mie_reference.scatcoeffs(m, x, 1)
         a1_expected = -1j * 2 * x**3 / 3 * (m**2 - 1)/(m**2 + 2)
+    # The first correction to the Rayleigh result is of relative order x^2 =
+    # 1e-14. We set rtol=1e-12, 100 times higher.
     assert_allclose(complex(a[0]), complex(a1_expected), rtol=1e-12)
 
 
@@ -187,6 +198,9 @@ def test_efficiencies_small_x(m):
         qabs_expected = 4 * x * cm_factor.imag
         qext_expected = qsca_expected + qabs_expected
         qback_expected = x**4 / mpmath.pi * abs(cm_factor)**2
+    # The first corrections to the Rayleigh results are of relative order x^2
+    # = 1e-14, and g is of order x^2. We set the tolerances to 1e-12, 100 times
+    # higher.
     assert_allclose(float(qsca), float(qsca_expected), rtol=1e-12)
     assert_allclose(float(qext), float(qext_expected), rtol=1e-12)
     assert_allclose(float(qback), float(qback_expected), rtol=1e-12)
@@ -384,6 +398,8 @@ def test_amplitude_scattering_matrix_small_x(m, theta):
         a_1 = -mpmath.mpc(0, 2)/3 * x**3 * (m**2 - 1)/(m**2 + 2)
         S1_expected = mpmath.mpf(3)/2 * a_1
         S2_expected = mpmath.mpf(3)/2 * a_1 * mpmath.cos(theta)
+    # The first correction to the Rayleigh result is of relative order x^2 =
+    # 1e-14. We set rtol=1e-12, 100 times higher.
     assert_allclose(complex(S1), complex(S1_expected), rtol=1e-12)
     assert_allclose(complex(S2), complex(S2_expected), rtol=1e-12)
 
