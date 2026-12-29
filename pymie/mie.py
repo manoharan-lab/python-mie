@@ -146,8 +146,7 @@ sphere," Applied Optics 42, 1710-1720 (2003).
 import numpy as np
 from scipy.special import factorial
 
-from . import Quantity, index_ratio, mie_specfuncs
-from . import size_parameter
+from . import mie_specfuncs
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
 
 # Polarization states of the incident light, for calc_ang_scat() and
@@ -602,101 +601,6 @@ def calc_integrated_cross_section(m, x, thetas):
     return integral.sum(axis=-1)
 
 
-def calc_energy(radius, n_medium, m, x, nstop,
-           eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    '''
-    Calculates the electromagnetic energy inside a dielectric sphere
-    according to equation 11 in
-    Bott and Zdunkowski, J. Opt. Soc. Am. A, vol 4, no. 8, 1987
-
-    Parameters
-    ----------
-    radius: float
-        radius of the scatterer (Quantity in [length])
-    n_medium: float
-        refractive index of the medium in which scatterer is embedded
-    m: float
-        complex relative refractive index
-    x: float
-        size parameter
-    nstop: float
-        maximum order
-
-    Returns
-    -------
-    W: float (Quantity in [energy])
-        electromagnetic energy inside the dielectic sphere
-
-    '''
-    W0 = _W0(radius, n_medium)
-    gamma_n, An = _time_coeffs(m, x, nstop, eps1 = eps1, eps2 = eps2)
-    n = np.arange(1,nstop+1)
-    y = m*x
-    W = 3/4*W0*np.sum((2*n + 1)/y**2 *gamma_n*(1+An**2-n*(n+1)/y**2))
-
-    return W
-
-
-def calc_dwell_time(radius, n_medium, n_particle, wavelen,
-                    min_angle=0.01, num_angles=200,
-                    eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    '''
-    Calculates the dwell time, the time
-    according to 3.37 in
-    Lagendijk and van Tiggelen, Physics Reports 270 (1996) 143-215
-
-    Parameters
-    ----------
-    radius: float
-        radius of the scatterer (Quantity in [length])
-    n_medium: float
-        refractive index of the medium in which scatterer is embedded
-    n_particle: float
-        refractive index of the scatterer
-    wavelen: structcol.Quantity [length]
-        wavelength of incident light in vacuum
-    min_angle: float (in radians)
-        minimum angle to integrate over for total cross section
-    num_angles: float
-        number of angles to integrate over for total cross section
-    eps1, eps2: needed for calculating scattcoeffs
-
-    Returns
-    -------
-    dwell_time: float (Quantity in [to,e])
-        time wave spends inside the dielectic sphere
-    '''
-    m = index_ratio(n_particle, n_medium)
-    x = size_parameter(wavelen, n_medium, radius)
-    nstop = _nstop(x)
-    wavelen_media = wavelen/n_medium
-
-    # calculate the energy contained in sphere
-    W = calc_energy(radius, n_medium, m, x, nstop, eps1 = eps1, eps2 = eps2)
-
-    # define speed of light
-    # get this from Pint in a somewhat indirect way:
-    c = Quantity(1.0, 'speed_of_light').to('m/s')
-
-    # calculate total cross section
-    k = 2*np.pi/wavelen_media
-    if np.imag(x)>0:
-        angles = np.linspace(min_angle, np.pi, num_angles)
-        distance = radius.max()
-        kd = (k*distance).to("").magnitude
-        diff_cscat = calc_ang_scat(m, x, angles, kd)
-        cscat = integrate_intensity(diff_cscat, angles, kd,
-                                    polarization=UNPOLARIZED)
-    else:
-        cscat = calc_cross_sections(m, x, eps1 = eps1, eps2 = eps2)[0]
-        cscat = cscat * 1/k**2
-
-    # calculate dwell time
-    dwell_time = W/(cscat*c)
-
-    return dwell_time
-
-
 # Mie functions used internally
 
 def _pis_and_taus(nstop, thetas):
@@ -1085,97 +989,6 @@ def _internal_coeffs(m, x, n_max, eps1=DEFAULT_EPS1, eps2=DEFAULT_EPS2):
     cldl = np.array([cl[..., 1:], dl[..., 1:]])
     # remove unneeded layer axis
     return cldl[..., 0, :]
-
-
-def _trans_coeffs(m, x, n_max, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    '''
-    Calculate the transmission Mie coefficients c_n and d_n given
-    relative index, size parameter, and maximum order of expansion.
-
-    Note that the implementation here follows van de Hulst [1],
-    in accordance with equation 3 from Bott and Zdunkowski [2].
-    These coefficients are implemented in this convention for use in
-    calculating the electromagnetic energy in the sphere,
-    which is needed to calculate dwell times.
-
-    [1] H. C. van de Hulst, Light Scattering by Small Particles
-    (Wiley, New York, 1957), pp. 119-130.
-
-    [2] Bott and Zdunkowski [2], J. Opt. Soc. Am. A, vol 4, no. 8, 1987.
-    '''
-    nstop=n_max
-    n = np.arange(nstop+1)
-    psi, _ = mie_specfuncs.riccati_psi_xi(m*x, nstop)
-    psishift = _shift_and_pad(psi)
-    psi_prime = psishift - n*psi/(m*x)
-    psi = psi[..., 1:nstop+1]
-    psi_prime = psi_prime[..., 1:nstop+1]
-
-    _, xi = mie_specfuncs.riccati_psi_xi(x, nstop)
-    xishift = _shift_and_pad(xi)
-    xi_prime = xishift - n*xi/x
-    xi = xi[..., 1:nstop+1]
-    xi_prime = xi_prime[..., 1:nstop+1]
-
-    cn = 1j/(xi*psi_prime - m*psi*xi_prime)
-    dn = 1j/(m*psi_prime*xi - psi*xi_prime)
-
-    return np.array([cn, dn])
-
-
-def _time_coeffs(m, x, nstop, eps1 = DEFAULT_EPS1, eps2 = DEFAULT_EPS2):
-    '''
-    Calculate what we refer to as the time Mie coefficients gamma_n and An,
-    given the relative inted, size parameter, maximum order of expansion.
-
-    We follow the convention of equation 11 in
-    Bott and Zdunkowski, J. Opt. Soc. Am. A, vol 4, no. 8, 1987
-
-    using the recurrence relation in Bohren & Huffman's eq 4.88 for psi prime.
-    and the expressions for cn and dn from equation 3 in Bott and Zdunkowski.
-    '''
-
-    n = np.arange(nstop+1)
-    n_max = np.max(n)
-    psi, _ = mie_specfuncs.riccati_psi_xi(m*x, nstop)
-    psi = psi[..., 1:nstop+1]
-    psishift = _shift_and_pad(psi)
-    n = n[..., 1:nstop+1]
-    cn, dn = _trans_coeffs(m,x, n_max, eps1=eps1, eps2=eps2)
-
-    # calculate gamma_n and An
-    gamma_n = (m**2*(m*cn*psi)*np.conj(m*cn*psi)
-               + m**2*(m*dn*psi)*np.conj(m*dn*psi))
-    An = (psishift-n*psi/(m*x))/psi
-
-    return gamma_n, An
-
-
-def _W0(radius, n_medium):
-    '''
-    Calculates the time-averaged electromagnetic energy of a sphere having the
-    electromagnetic properties of the surrounding medium, according to eq. 9
-    of Bott and Zdunkowski, J. Opt. Soc. Am. A, vol 4, no. 8, 1987
-
-    W0=2/3*np.pi*radius^3*E0^2*permittivity_medium
-
-    where radius is the radius of the scatterer, permittivity_medium is the
-    permittivity of the surrounding medium, and E_0 is the field incident on
-    the scatterer
-
-    We use units such that the energy density in vacuum is 1,
-    where energy density in vacuum is expressed as:
-
-    energy_density = 1/2*E0^2*permitttivity_medium
-
-    So plugging this expression into the equation for W0, we have:
-    W0 = 2/3*pi*radius^3*2*energy_density
-
-    '''
-    energy_density = 1
-    W0=2/3*np.pi*radius**3*2*energy_density
-
-    return W0
 
 
 def _nstop(x):
@@ -1693,13 +1506,3 @@ def _amplitude_scattering_matrix_RG(prefactor, x, thetas):
     S1 = prefactor * 3 * p
     S2 = S1 * np.cos(thetas)
     return S1, S2
-
-def _shift_and_pad(arr):
-    """Shifts an array arr along the order axis by one element and inserts
-    zeros at the beginning.  Order axis is assumed to be the last axis.
-
-    """
-    arr_new = np.roll(arr, 1, axis=-1)
-    arr_new[..., 0] = 0.0
-
-    return arr_new

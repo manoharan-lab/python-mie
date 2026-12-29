@@ -357,12 +357,6 @@ class TestVectorizedInternalFunctions():
         tested by `test_vectorized_internal_coeffs()`; calculation for small
         and large spheres together tested by
         `test_internal_coeffs_small_and_large_spheres()`
-    _trans_coeffs() :
-        * vectorization not yet tested
-    _time_coeffs() :
-        * vectorization not yet tested
-    _W0() :
-        * vectorization not yet tested
     _nstop() :
         tested by `test_vectorized_nstop()`
     _asymmetry_parameter() :
@@ -665,10 +659,6 @@ class TestVectorizedUserFunctions():
         tested by test_vectorized_asymmetry_parameter()
     calc_integrated_cross_section() :
         tested by test_vectorized_cross_sections()
-    calc_energy() :
-        * vectorization not yet tested
-    calc_dwell_time() :
-        * vectorization not yet tested
 
     """
     mxargs = {"start_wavelen": 400,
