@@ -87,7 +87,17 @@ MX_VALUES = [([1.5], [0.1]),
              ([1.59, 1.33], [0.05, 0.1]),
              ([1.5, 1.2 + 0.1j], [5.0, 10.0]),
              ([1.2, 1.5 + 0.5j, 1.33], [3.0, 8.0, 10.0]),
-             ([1.33, 1.59 + 0.001j], [90.0, 100.0])]
+             ([1.33, 1.59 + 0.001j], [90.0, 100.0]),
+             # hollow polystyrene sphere (air core) in water
+             ([0.752, 1.195], [2.0, 2.5]),
+             # silica core with a thin gold-like shell (n = 0.55+2.2j) in water
+             ([1.09, 0.41 + 1.65j], [1.0, 1.1]),
+             # gold shell (n = 0.143+3.68j, as above) in air, where Im(m x) in
+             # the shell is about 18
+             ([1.5, 0.1425812 + 3.6813284j], [4.5, 5.0]),
+             # polystyrene core and silica shell in an absorbing medium with
+             # n_medium = 1.33+0.05j
+             ([1.2 - 0.045j, 1.09 - 0.04j], [10.64 + 0.4j, 13.3 + 0.5j])]
 
 # For large Im(x), Q_ext, Q_back, g, and S are sums of terms much larger in
 # magnitude than the result, so double precision can't give them to a fixed
@@ -117,7 +127,10 @@ Z_VALUES = [(0.1, None), (1.0, None), (10.0, None), (100.0, None),
             (np.pi, None), (10*np.pi, None),
             (0.01, 30), (0.1, 30), (1.0, 30),
             # complex z values below are for an absorbing medium
-            (10.0 + 0.4j, None), (100.0 + 4j, None), (1000.0 + 25j, None)]
+            (10.0 + 0.4j, None), (100.0 + 4j, None), (1000.0 + 25j, None),
+            # m x in the gold shell of the layered sphere in MX_VALUES, where
+            # psi_n and xi_n grow and decay as exp(Im z) and exp(-Im z)
+            (0.712906 + 18.406642j, None)]
 
 # scattering angles (in radians) and maximum order at which to calculate the
 # angular functions pi_n and tau_n
