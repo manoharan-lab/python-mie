@@ -398,6 +398,23 @@ def test_m_and_x_with_different_numbers_of_layers_rejected(func, m, x):
         func(m, x)
 
 
+@pytest.mark.parametrize("m, x", [
+    (np.array([[1.5]]), np.array([[0.0]])),
+    (np.array([[1.5, 1.2]]), np.array([[0.0, 1.0]]))],
+    ids=["homogeneous", "core of layered sphere"])
+@pytest.mark.parametrize("func", FUNCTIONS_OF_M_AND_X.values(),
+                         ids=FUNCTIONS_OF_M_AND_X.keys())
+def test_zero_x_rejected(func, m, x):
+    """Tests that a size parameter of zero raises ValueError. A layered sphere
+    whose core has zero size is a homogeneous sphere and should be described
+    as one. Without the check, its scattering coefficients come out as zero,
+    with no error.
+
+    """
+    with pytest.raises(ValueError):
+        func(m, x)
+
+
 @pytest.mark.parametrize("func", [
     lambda theta: mie._pis_and_taus(10, theta),
     lambda theta: mie.amplitude_scattering_matrix(np.array([[1.5]]),

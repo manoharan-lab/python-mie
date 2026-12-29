@@ -1589,7 +1589,9 @@ def amplitude_scattering_matrix(m, x, thetas):
 def _check_m_and_x(m, x):
     """Raises ValueError if m and x do not follow the conventions on array
     dimensions in the docstring of mie.py: they must have at least 2 dimensions
-    and the same number of layers.
+    and the same number of layers. Also raises ValueError if any size
+    parameter has a real part that is zero or negative, which pymie does not
+    support.
 
     """
     if np.ndim(m) < 2 or np.ndim(x) < 2:
@@ -1598,6 +1600,9 @@ def _check_m_and_x(m, x):
     if np.shape(m)[-1] != np.shape(x)[-1]:
         raise ValueError("length of the last axis (which represents number "
                          "of layers) must be the same for m and x")
+    if np.any(np.real(x) <= 0):
+        raise ValueError("size parameters must have positive real parts; "
+                         "for a layered sphere, omit any layer of zero size")
 
 
 def _check_angles(angles, name):
