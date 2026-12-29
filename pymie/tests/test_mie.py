@@ -140,7 +140,15 @@ def test_lossless_extinction_equals_scattering(m, x):
     m = np.array([m])
     x = np.array([x])
     qscat, qext, _ = mie.calc_efficiencies(m, x)
-    assert_allclose(qext, qscat, rtol=1e-12)
+    # For real m and x, Q_ext should equal Q_sca exactly. Equality holds for
+    # the double-precision values of m and x, so rounding the inputs cannot
+    # break it. Truncating the series cannot break it either, because each
+    # partial wave conserves energy separately: Re(a_n) = |a_n|^2 and
+    # Re(b_n) = |b_n|^2, so each term of Q_ext equals the corresponding term of
+    # Q_sca. The two should therefore agree to the rounding error of evaluating
+    # the series. At x = 10 there are about 40 terms, which gives a relative
+    # error of order 40 eps ~ 1e-14, and we allow 1e-13.
+    assert_allclose(qext, qscat, rtol=1e-13)
 
 
 @pytest.mark.parametrize("method", ["fu", "sudiarta"])

@@ -270,9 +270,7 @@ class TestInvisibleCoatedSphere():
         beta = alpha/(4 pi a^3) is the normalized polarizability (B&H section
         5.2). For the coated sphere, beta is replaced by alpha/(4 pi b^3) from
         B&H eq. 5.36. Therefore, alpha = 0 means that a_1/(2x^3/3) goes to zero
-        as x goes to zero. We use x small enough (1e-7) that corrections to the
-        dipole limit, which are of relative order x^2, are far below the
-        tolerance.
+        as x goes to zero. We use x = 1e-7.
 
         """
         x_outer = 1e-7
@@ -280,6 +278,11 @@ class TestInvisibleCoatedSphere():
         a, _ = mie._scatcoeffs(self.m, x, 1)
         # a has shape (1, nstop): one particle, orders n = 1, ..., nstop
         a_1 = a[0, 0]
+        # Rounding m and f to double precision changes beta by an amount of
+        # order eps, and therefore a_1 by an amount of order eps (2x^3/3).
+        # Corrections to the dipole limit are of relative order x^2 = 1e-14.
+        # We set the tolerance to 1e-12 (2x^3/3), 100 times higher than the
+        # corrections.
         assert_allclose(abs(a_1), 0, atol=1e-12 * 2*x_outer**3/3)
 
     @pytest.mark.parametrize("x_outer", [1e-2, 1e-4])
@@ -293,4 +296,9 @@ class TestInvisibleCoatedSphere():
         """
         x = np.array([[self.f**(1/3)*x_outer, x_outer]])
         qscat, qext, _ = mie.calc_efficiencies(self.m, x)
-        assert_allclose(qext, qscat, rtol=1e-12)
+        # As in test_mie.test_lossless_extinction_equals_scattering(), Q_ext
+        # and Q_sca should agree to the rounding error of evaluating the
+        # series, a relative error of order eps per term, however small the
+        # efficiencies are. Here there are only a few terms, and we allow
+        # 1e-13, as in that test.
+        assert_allclose(qext, qscat, rtol=1e-13)
