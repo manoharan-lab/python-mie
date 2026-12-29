@@ -1,6 +1,6 @@
 # Copyright 2025-2026, Vinothan N. Manoharan
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -13,7 +13,7 @@
 # details.
 #
 # You should have received a copy of the GNU General Public License along with
-# this package. If not, see <http://www.gnu.org/licenses/>.
+# this package. If not, see <https://www.gnu.org/licenses/>.
 """
 Tests vectorization behavior of the mie module
 

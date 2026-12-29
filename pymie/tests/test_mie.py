@@ -1,6 +1,6 @@
 # Copyright 2016-2026, Vinothan N. Manoharan, Victoria Hwang, Annie Stephenson
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
