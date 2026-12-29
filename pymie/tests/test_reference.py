@@ -22,7 +22,7 @@ special functions in mpmath.  Requires mpmath to be installed.
    (with assistance from Claude Opus 5.5)
 """
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_less
+from numpy.testing import assert_allclose
 import pytest
 
 mpmath = pytest.importorskip("mpmath")
@@ -39,17 +39,16 @@ ZVALS = [0.1, 1.0, 10.0, 100.0, 1000.0, 1.2 + 1e-3j, 12.0 + 0.5j]
 # calculate once at all orders and for all values of z
 @pytest.fixture(scope="module")
 def reference_psi_xi():
-    """Calculate Riccati-Bessel functions from reference implementation and
-    convert to double precision.
+    """Calculate Riccati-Bessel functions from reference implementation at 30
+    digits of precision.
 
     """
     values = {}
     # raise precision to 30 digits
     with mpmath.workdps(30):
         for z in ZVALS:
-            psi, xi = mie_reference.riccati_psi_xi(mpmath.mpmathify(z), NSTOP)
-            values[z] = (np.array(psi, dtype=complex),
-                         np.array(xi, dtype=complex))
+            values[z] = mie_reference.riccati_psi_xi(mpmath.mpmathify(z),
+                                                     NSTOP)
     return values
 
 
@@ -61,8 +60,12 @@ def test_riccati_psi_xi_zeroth_order(reference_psi_xi, z):
         xi_0 = -i exp(iz)
     """
     psi, xi = reference_psi_xi[z]
-    assert_allclose(psi[0], np.sin(z), rtol=1e-14)
-    assert_allclose(xi[0], -1j * np.exp(1j * z), rtol=1e-14)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        assert mpmath.almosteq(psi[0], mpmath.sin(z),
+                               rel_eps=1e-25, abs_eps=0)
+        assert mpmath.almosteq(xi[0], -1j*mpmath.exp(1j*z),
+                               rel_eps=1e-25, abs_eps=0)
 
 
 @pytest.mark.parametrize("z", ZVALS)
@@ -73,8 +76,12 @@ def test_riccati_psi_xi_first_order(reference_psi_xi, z):
         xi_1 = -exp(iz) (1 + i/z)
     """
     psi, xi = reference_psi_xi[z]
-    assert_allclose(psi[1], np.sin(z)/z - np.cos(z), rtol=1e-14)
-    assert_allclose(xi[1], -np.exp(1j * z) * (1 + 1j/z), rtol=1e-14)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        assert mpmath.almosteq(psi[1], mpmath.sin(z)/z - mpmath.cos(z),
+                               rel_eps=1e-25, abs_eps=0)
+        assert mpmath.almosteq(xi[1], -mpmath.exp(1j*z)*(1 + 1j/z),
+                               rel_eps=1e-25, abs_eps=0)
 
 
 @pytest.mark.parametrize("z", ZVALS)
@@ -85,15 +92,15 @@ def test_riccati_psi_xi_recurrence(reference_psi_xi, z):
     We test psi_n and xi_n which are z times spherical Bessel functions
     """
     psi, xi = reference_psi_xi[z]
-    n = np.arange(1, NSTOP)
-    for f in (psi, xi):
-        f_nm1 = f[:-2]                  # f_{n-1}
-        f_np1 = f[2:]                   # f_{n+1}
-        rhs = (2*n + 1)/z * f[1:-1]     # (2n+1)/z f_n
-        residual = rhs - f_nm1 - f_np1
-        # normalize by the value at each n.  Note that this scaling will not
-        # work if z puts psi(z) or xi(z) near a zero of the function.
-        assert_array_less(np.abs(residual/f[1:-1]), 1e-12)
+    with mpmath.workdps(30):
+        z = mpmath.mpmathify(z)
+        for f in (psi, xi):
+            for n in range(1, NSTOP):
+                terms = (f[n-1], f[n+1], -(2*n + 1)/z * f[n])
+                # psi_n and xi_n vary by many orders of magnitude with n, so
+                # we normalize the residual to the largest of its three terms
+                scale = max(abs(term) for term in terms)
+                assert abs(sum(terms))/scale < 1e-25
 
 
 def test_scatcoeffs_index_matched():
