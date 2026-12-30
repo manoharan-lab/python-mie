@@ -73,15 +73,16 @@ class MieCalculations:
 
     def setup(self, m, x):
         n_layers = len(m)
-        self.m = np.array(m)
+        # m and x must have shape (..., n_layers); we use a single particle
+        self.m = np.array([m])
         # for multilayer spheres, we set the outer radius of each layer k to be
         # k/n of the particle size, where n is the number of layers
-        self.x = x * (np.arange(1, n_layers + 1) / n_layers)
+        self.x = x * (np.arange(1, n_layers + 1) / n_layers)[np.newaxis, :]
         self.thetas = np.linspace(0, np.pi, 1000)
         self.phis = np.linspace(0, 2*np.pi, 300)
         # for absorbing medium, calculate intensity at the particle surface
         if np.iscomplexobj(self.x):
-            self.kd = self.x[-1]
+            self.kd = self.x[..., -1]
         else:
             self.kd = None
         self.nstop = mie._nstop(self.x.max())
@@ -168,8 +169,8 @@ class HologramCalculations:
             thetas = rng.choice(thetas.ravel(), size=int(fraction*thetas.size),
                                 replace=False)
         self.thetas = thetas
-        self.m = np.array([1.59/1.33])
-        self.x = np.array([x])
+        self.m = np.array([[1.59/1.33]])
+        self.x = np.array([[x]])
         self.nstop = mie._nstop(x)
 
     def time_amplitude_scattering_matrix(self, x, fraction):
