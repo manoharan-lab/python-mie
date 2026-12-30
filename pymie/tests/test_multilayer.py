@@ -14,11 +14,7 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Tests for multilayer spheres in the mie module
-
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-.. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
+"""Tests for multilayer spheres in the mie module.
 
 Parts of this module were written with assistance from Claude Opus 5.5.
 """

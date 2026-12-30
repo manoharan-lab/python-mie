@@ -14,12 +14,14 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Convenience script to run asv benchmarks and print a nicely formatted summary
-(asv does not have a way to format command-line output, at least as of v0.6)
+"""Run asv benchmarks and print a nicely formatted summary.
+
+This convenience script is needed because asv does not have a way to format
+command-line output, at least as of v0.6.
 
 Usage (from repository root): python run_benchmarks.py
 
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import subprocess
 import sys

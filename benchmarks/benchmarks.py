@@ -14,9 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Benchmarks for Mie calculations and special function evaluations
+"""Benchmarks for Mie calculations and special function evaluations.
 
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import numpy as np
 

@@ -14,11 +14,13 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Generates reference values for Mie quantities using the arbitrary-precision Mie
-implementation in mie_reference.py.  These values are written to
-reference_values.json in this directory.  They are used in
-test_against_reference.py to test the accuracy of pymie.
+"""Generate reference values for Mie quantities.
+
+Notes
+-----
+The values are calculated with the arbitrary-precision Mie implementation in
+mie_reference.py and written to reference_values.json in this directory. They
+are used in test_against_reference.py to test the accuracy of pymie.
 
 To regenerate the reference values (which will take about half an hour), run
 
@@ -26,8 +28,7 @@ To regenerate the reference values (which will take about half an hour), run
 
 from the repository root. Note that mpmath must be installed.
 
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-   (with assistance from Claude Opus 5.5)
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import datetime
 import hashlib

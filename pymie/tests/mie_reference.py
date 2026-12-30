@@ -14,10 +14,12 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Reference Mie scattering implementation using arbitrary-precision special
-functions. The goal of this implementation is to provide *accurate* results for
-Mie calculations with code that can be readily verified to match theoretical
+"""Reference Mie implementation using arbitrary-precision special functions.
+
+Notes
+-----
+The goal of this implementation is to provide *accurate* results for Mie
+calculations with code that can be readily verified to match theoretical
 formulas.
 
 To this end, I've written the functions to correspond, as closely as possible,
@@ -55,8 +57,7 @@ Running code that uses these functions requires installing mpmath, which is not
 installed in the environment specified by the root-level environment.yml file.
 Install mpmath manually to use these functions.
 
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-   (with assistance from Claude Opus 5.5)
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import mpmath
 

@@ -14,10 +14,7 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Tests vectorization behavior of the mie module
-
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
+"""Tests vectorization behavior of the mie module.
 
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
