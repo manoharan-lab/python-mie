@@ -1,5 +1,5 @@
-# Copyright 2011-2013, 2016 Vinothan N. Manoharan, Thomas G. Dimiduk,
-# Rebecca W. Perry, Jerome Fung, Ryan McGorty, Anna Wang, and Sofia Magkiriadou
+# Copyright 2008-2026, Vinothan N. Manoharan, Jerome Fung, Victoria Hwang, and
+# Annie Stephenson
 #
 # This file is part of the pymie Python package.
 #
@@ -20,10 +20,6 @@
 
 Notes
 -----
-Based on miescatlib.py in HoloPy, written by Jerome Fung. Also includes some
-functions from Jerome's old miescat_1d.py library and Jerome's multilayer
-scattering code, copied from HoloPy on 12 Sept 2017.
-
 The scattering coefficients, cross sections, and amplitudes have been tested
 against an arbitrary-precision reference implementation
 (`pymie.tests.mie_reference`) for homogeneous spheres with size parameters up
@@ -132,6 +128,37 @@ Some notes on array dimensions and broadcasting:
     doing this efficiently would require installing an extension to numpy
     like Awkward Array.
 
+**History**: Jerome Fung wrote the predecessor of this package between 2008 and
+2010. His pure-Python library ``MieScatLib.py`` calculated the scattering
+coefficients, cross sections, and asymmetry parameter; ``MieScatLib2.py`` and
+``MultilayerMie.py`` added the multilayer algorithm of Yang [3]_; and
+``CallMieIshmael.py``, later replaced by ``miescat_1d.py``, calculated the
+angular distribution of scattered light. Sofia Magkiriadou used
+``MieScatLib2.py`` and ``miescat_1d.py`` in her model of structural color in
+photonic glasses [4]_. In 2011, Jerome brought the scattering-coefficient code
+into `holopy` as ``miescatlib.py``, which relied on Fortran subroutines for the
+angular functions and fields. In 2016, Jerome updated this code, adding the
+Lentz continued fraction algorithm, and Vinothan N. Manoharan included it, with
+the Fortran subroutines replaced by Python functions (based again on Jerome's
+code), in the structural-color package `structcol`, which he started that year
+based on Sofia's code. The Mie functions were separated from `structcol` in
+2017 and became the core of `pymie`.
+
+Victoria Hwang added multilayer spheres, core-shell particles, absorbing media,
+and near fields to `pymie` between 2017 and 2020. Annie Stephenson added
+functions for polarization calculations and improved the far-field intensity
+calculation in 2019 and updated and maintained the code until about 2023. In
+2025, Vinothan N. Manoharan vectorized most of the functions and defined the
+specifications for array dimensions and broadcasting listed above. In 2026,
+with assistance from Claude Opus 5.5, he rewrote most of the module, revised
+the numerical methods, and added an arbitrary-precision reference
+implementation to test the calculations.
+
+This history was pieced together from memory, email threads, and Claude's
+analysis of the commit histories of `pymie`, `structcol`, and `holopy`, going
+back to the bzr repositories in which Jerome's code and `holopy` were first
+developed.
+
 References
 ----------
 .. [1] Bohren, C. F. and Huffman, D. R. "Absorption and Scattering of Light by
@@ -140,10 +167,10 @@ References
    no. 9 (1980): 1505. doi:10.1364/AO.19.001505
 .. [3] Yang, "Improved recursive algorithm for light scattering by a
    multilayered sphere," Applied Optics 42, 1710-1720 (2003).
-
-.. moduleauthor:: Jerome Fung <jerome.fung@gmail.com>
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-.. moduleauthor:: Sofia Magkiriadou <sofia@physics.harvard.edu>
+.. [4] Magkiriadou, S., Park, J.-G., Kim, Y.-S., and Manoharan, V. N.
+   "Absence of Red Structural Color in Photonic Glasses, Bird Feathers, and
+   Certain Beetles" Physical Review E 90, no. 6 (2014): 062302.
+   doi:10.1103/PhysRevE.90.062302
 """
 import numpy as np
 from scipy.special import factorial

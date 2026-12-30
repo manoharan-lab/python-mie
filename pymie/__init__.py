@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan, Sofia Makgiriadou
+# Copyright 2016-2026, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -19,15 +19,7 @@
 
 Notes
 -----
-Based on work by Jerome Fung in the Manoharan Lab at Harvard University.
-
-Requires pint:
-PyPI: https://pypi.python.org/pypi/Pint/
-Github: https://github.com/hgrecco/pint
-Docs: https://pint.readthedocs.io/en/latest/
-
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-.. moduleauthor:: Sofia Magkiriadou <sofia@physics.harvard.edu>.
+For the history of this package, see the Notes in `pymie.mie`.
 """
 
 import numpy as np

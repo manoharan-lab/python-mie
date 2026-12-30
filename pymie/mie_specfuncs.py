@@ -1,5 +1,4 @@
-# Copyright 2011-2013, Vinothan N. Manoharan, Thomas G. Dimiduk,
-# Rebecca W. Perry, Jerome Fung, Ryan McGorty, and Anna Wang
+# Copyright 2008-2026, Vinothan N. Manoharan and Jerome Fung
 #
 # This file is part of the pymie Python package.
 #
@@ -22,13 +21,11 @@ Lorenz-Mie scattering solution and related problems such as layered spheres.
 
 Notes
 -----
-Forked from holopy on 16 Aug 2016; added python version of `lentz_dn1` and
-changed ``log_der_1`` to `dn_1_down`, following the code in mieangfuncs.f90.
-These changes implement the Lentz continued fraction algorithm.
-
 These functions are not to be used for calculations at each field point.
 Rather, they should be used once for the calculation of scattering
 coefficients, which can then be used for field calculations.
+
+For the history of this code, see the Notes in `pymie.mie`.
 
 References
 ----------
@@ -37,9 +34,6 @@ References
    1551-1559, (1990).
 .. [2] W. Yang, "Improved recursive algorithm for light scattering by a
    multilayered sphere," Applied Optics 42, 1710-1720, (2003).
-
-.. moduleauthor:: Jerome Fung <fung@physics.harvard.edu>
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 """
 import numpy as np
 

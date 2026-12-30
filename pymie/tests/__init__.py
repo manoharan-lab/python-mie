@@ -1,4 +1,4 @@
-# Copyright 2016, Vinothan N. Manoharan
+# Copyright 2016-2026, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
