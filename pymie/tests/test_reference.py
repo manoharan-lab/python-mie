@@ -1,6 +1,6 @@
 # Copyright 2026, Vinothan N. Manoharan
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -14,8 +14,13 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""Tests the Mie reference implementation built using the arbitrary-precision
-special functions in mpmath.  Requires mpmath to be installed.
+"""Tests of the arbitrary-precision reference implementation.
+
+Notes
+-----
+The reference implementation in mie_reference.py is built using the
+arbitrary-precision special functions in mpmath. Running these tests requires
+mpmath to be installed.
 
 Because the reference implementation works at 30 digits of precision, its own
 rounding errors are of order 1e-30. Where a test compares quantities calculated
@@ -26,9 +31,7 @@ relations, which leaves a margin above the rounding error of the conversion
 (eps = 2.2e-16). Tests in the Rayleigh limit compare to limiting forms, and the
 tolerance is set by the size of the neglected terms, as explained in each test.
 
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-   (with assistance from Claude Opus 5.5)
-
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import numpy as np
 from numpy.testing import assert_allclose

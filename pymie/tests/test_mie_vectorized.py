@@ -1,6 +1,6 @@
 # Copyright 2025-2026, Vinothan N. Manoharan
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -13,11 +13,8 @@
 # details.
 #
 # You should have received a copy of the GNU General Public License along with
-# this package. If not, see <http://www.gnu.org/licenses/>.
-"""
-Tests vectorization behavior of the mie module
-
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
+# this package. If not, see <https://www.gnu.org/licenses/>.
+"""Tests vectorization behavior of the mie module.
 
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
@@ -357,12 +354,6 @@ class TestVectorizedInternalFunctions():
         tested by `test_vectorized_internal_coeffs()`; calculation for small
         and large spheres together tested by
         `test_internal_coeffs_small_and_large_spheres()`
-    _trans_coeffs() :
-        * vectorization not yet tested
-    _time_coeffs() :
-        * vectorization not yet tested
-    _W0() :
-        * vectorization not yet tested
     _nstop() :
         tested by `test_vectorized_nstop()`
     _asymmetry_parameter() :
@@ -665,10 +656,6 @@ class TestVectorizedUserFunctions():
         tested by test_vectorized_asymmetry_parameter()
     calc_integrated_cross_section() :
         tested by test_vectorized_cross_sections()
-    calc_energy() :
-        * vectorization not yet tested
-    calc_dwell_time() :
-        * vectorization not yet tested
 
     """
     mxargs = {"start_wavelen": 400,

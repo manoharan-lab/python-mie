@@ -1,6 +1,6 @@
 # Copyright 2016-2026, Vinothan N. Manoharan, Victoria Hwang, Annie Stephenson
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -13,13 +13,8 @@
 # details.
 #
 # You should have received a copy of the GNU General Public License along with
-# this package. If not, see <http://www.gnu.org/licenses/>.
-"""
-Tests for the mie module
-
-.. moduleauthor:: Vinothan N. Manoharan <vnm@seas.harvard.edu>
-.. moduleauthor:: Victoria Hwang <vhwang@g.harvard.edu>
-.. moduleauthor:: Annie Stephenson <stephenson@g.harvard.edu>
+# this package. If not, see <https://www.gnu.org/licenses/>.
+"""Tests for the mie module.
 
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
@@ -1000,74 +995,6 @@ def test_polarization_errors():
     with pytest.raises(ValueError):
         mie.integrate_intensity(intensity, thetas, phis=phis,
                                 polarization=mie.X_POLARIZED)
-
-
-def test_dwell_time_and_energy():
-    #Test that the dwell time function matches example given in
-    #Lagendijk and van Tiggelen, Physics Reports 270 (1996) 143-215 pg 169
-    #The example given is for 440 nm titania particles in vacuum,
-    #where:
-    #
-    #size parameter: x = 4.59
-    #radius = 220 nm
-    #c = speed of light in vacuum
-    #
-    #and the dwell time can be expressed as:
-    #
-    #td = 850*(220 nm)/ c
-    #
-    #so the corresponding distance travelled in a vacuum is:
-    #distance = c*td ~ 190 um
-
-    # parameters given in  Lagendijk and van Tiggelen
-    radius = Quantity('220.0 nm')
-    n_medium = 1.0
-    n_particle = 2.73
-    c = Quantity(2.99792e8,'m/s')
-    x = np.array([[4.59]])
-    m = np.array([[2.73]])
-    wavelen = 2*np.pi*radius*n_medium/x
-    wavelen_media = 2*np.pi*radius/x
-
-    dwell_time = mie.calc_dwell_time(radius,
-                                    n_medium,
-                                    n_particle,
-                                    wavelen)
-
-
-    nstop = mie._nstop(x)
-    gamma_n, An = mie._time_coeffs(m, x, nstop)
-    n = np.arange(1,nstop+1)
-    y = m*x
-    W_star_calc = 3/4*np.sum((2*n + 1)/y**2 *gamma_n*(1+An**2-n*(n+1)/y**2))
-    W_star_reported = 2500
-
-    W_reported = 2500*4/3*np.pi*radius**3
-    W_reported = W_reported.to('um^3')
-
-    # calculate the energy contained in sphere
-    W_calc = mie.calc_energy(radius, n_medium, m, x, nstop)
-    W_calc = W_calc.to('um^3')
-
-    cscat_reported = 3.9*np.pi*radius**2
-    cscat_reported = cscat_reported.to('um^2')
-    cscat_calc = mie.calc_cross_sections(m, x)[0]
-    k = 2*np.pi/wavelen_media
-    cscat_calc = cscat_calc/k**2
-    cscat_calc = cscat_calc.to('um^2')
-
-    distance_reported = Quantity('190.0 um')
-    distance_calc = dwell_time*c
-    distance_calc = distance_calc.to('um')
-
-    # squeeze to remove singlet wavelength dimension on calculated values
-    assert_allclose(cscat_calc.squeeze().magnitude,
-                    cscat_reported.magnitude, rtol=1e-2)
-    assert_allclose(np.real(W_star_calc).squeeze(), W_star_reported, rtol=1e-1)
-    assert_allclose(np.real(W_calc.magnitude).squeeze(),
-                    W_reported.magnitude, rtol=1e-1)
-    assert_allclose(np.real(distance_calc.magnitude).squeeze(),
-                    distance_reported.magnitude, rtol=1e-1)
 
 
 # Sample results from W. J. Wiscombe, "Mie Scattering Calculations: Advances in

@@ -1,6 +1,6 @@
 # Copyright 2026, Vinothan N. Manoharan
 #
-# This file is part of the python-mie python package.
+# This file is part of the pymie Python package.
 #
 # This package is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -14,12 +14,15 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""
-Benchmarks for miepython (https://github.com/scottprahl/miepython) that are
-nearly equivalent to those for pymie in benchmarks.py. There is currently no
-layered sphere model in miepython, so these benchmarks look only at homogeneous
-spheres.
+"""Benchmarks for miepython that are nearly equivalent to those for pymie.
 
+Notes
+-----
+The pymie benchmarks are in benchmarks.py. There is currently no layered sphere
+model in miepython (https://github.com/scottprahl/miepython), so these
+benchmarks look only at homogeneous spheres.
+
+Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import os
 import numpy as np

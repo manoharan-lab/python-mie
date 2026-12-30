@@ -38,16 +38,26 @@ select = [
     "F",
     # pycodestyle (PEP8)
     "E", "W",
+    # pydocstyle (docstring conventions)
+    "D",
 ]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
 # Ignore long line warnings and unused variable warnings in test files. We
-# sometimes have long lines for nicely formatting gold results, and we sometimes
-# have unused variables just to check if function returns without an error
-"**/tests/*" = ["E501", "F841"]
+# sometimes have long lines for nicely formatting gold results, and we
+# sometimes have unused variables just to check if function returns without an
+# error. Also ignore docstrings in tests, which are not part of the
+# documentation.
+"**/tests/*" = ["E501", "F841", "D"]
 # Ignore "ambiguous variable name" when we use "l" as a variable in Mie
 # calculations
 "pymie/mie.py" = ["E741"]
+# Don't check docstrings in benchmarks, which are not part of the documentation
+"benchmarks/*" = ["D"]
+"run_benchmarks.py" = ["D"]
 
 [tool.setuptools.packages.find]
 include = ["pymie"]
