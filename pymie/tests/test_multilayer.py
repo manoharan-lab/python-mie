@@ -18,7 +18,8 @@
 
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
-from .. import Quantity, size_parameter, np, mie
+import numpy as np
+from .. import Quantity, mie
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
@@ -33,8 +34,8 @@ class TestMultilayerEquivalence():
     angles = np.linspace(np.pi/2, np.pi, 20)
 
     def _size_parameter(self, radius):
-        return size_parameter(self.wavelen, self.n_medium,
-                              Quantity(np.array(radius), 'nm'))
+        return mie.x(self.wavelen, self.n_medium,
+                     Quantity(np.array(radius), 'nm'))
 
     def scattering(self, m, radius, nstop):
         """Returns the scattering coefficients (with nstop terms), the cross

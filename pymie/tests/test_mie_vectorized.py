@@ -19,8 +19,8 @@
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
 
-from .. import Quantity, index_ratio, size_parameter, np, mie
-from .. import mie_specfuncs
+import numpy as np
+from .. import Quantity, mie, mie_specfuncs
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
@@ -50,8 +50,8 @@ def mx(num_wavelen, num_layer, start_wavelen=400, end_wavelen=800,
     else:
         wavelen = Quantity(start_wavelen, 'nm')
 
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
+    m = mie.m(n_particle, n_matrix)
+    x = mie.x(wavelen, n_matrix, radius)
 
     if return_all:
         return m, x, wavelen, radius, n_particle, n_matrix
@@ -68,8 +68,8 @@ def calc_coeffs(m, x):
 
 
 def test_parameter_shapes():
-    """Test to make sure vectorized size_parameter() and index_ratio() have the
-    right shapes"""
+    """Test to make sure vectorized mie.x() and mie.m() have the right shapes
+    """
 
     num_wavelen = 8
     num_layer = 3
@@ -83,20 +83,20 @@ def test_parameter_shapes():
 
     # scalar index, scalar wavelen, scalar radius.  m and x should have shape
     # [1,1]
-    m = index_ratio(1, 1)
+    m = mie.m(1, 1)
     assert m.shape == (1, 1)
-    x = size_parameter(wavelen[0], n_matrix, radius[0])
+    x = mie.x(wavelen[0], n_matrix, radius[0])
     assert x.shape == (1, 1)
 
     # multiple wavelengths, multiple layers. m and x should have shape
     # [num_wavelen, num_layer].
     expected_shape = (num_wavelen, num_layer)
     # The following should be true by construction of n_particle, but we test
-    # anyway to make sure that index_ratio() doesn't change shape
-    m = index_ratio(n_particle, n_matrix)
+    # anyway to make sure that mie.m() doesn't change shape
+    m = mie.m(n_particle, n_matrix)
     assert m.shape == expected_shape
     # x should have shape [num_wavelen, num_layer]
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     assert x.shape == expected_shape
 
     # one wavelength, multiple layers; particle index specified as 1D array and
@@ -105,9 +105,9 @@ def test_parameter_shapes():
     num_layer = 6
     radius = Quantity(np.linspace(0.85, 1.0, num_layer), 'um')
     n_particle = np.linspace(1.33, 1.59, num_layer)
-    m = index_ratio(n_particle, n_matrix)
+    m = mie.m(n_particle, n_matrix)
     assert m.shape == (1, num_layer)
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     assert x.shape == (1, num_layer)
 
     # one wavelength, multiple layers; particle index specified as 2D array
@@ -116,9 +116,9 @@ def test_parameter_shapes():
     num_layer = 6
     radius = Quantity(np.linspace(0.85, 1.0, num_layer), 'um')
     n_particle = np.linspace(1.33, 1.59, num_layer)[np.newaxis, :]
-    m = index_ratio(n_particle, n_matrix)
+    m = mie.m(n_particle, n_matrix)
     assert m.shape == (1, num_layer)
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     assert x.shape == (1, num_layer)
 
     # multiple wavelengths, one layer; index specified as a 2D array with shape
@@ -127,31 +127,31 @@ def test_parameter_shapes():
     wavelen = Quantity(np.linspace(400, 800, num_wavelen), 'nm')
     radius = Quantity(0.85, 'um')
     n_particle = np.linspace(1.33, 1.59, num_wavelen)[:, np.newaxis]
-    m = index_ratio(n_particle, n_matrix)
+    m = mie.m(n_particle, n_matrix)
     assert m.shape == (num_wavelen, 1)
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     assert x.shape == (num_wavelen, 1)
 
     # make sure we don't discard leading axes
-    assert index_ratio(np.ones((3, 2)), np.ones((4, 3, 1))).shape == (4, 3, 2)
+    assert mie.m(np.ones((3, 2)), np.ones((4, 3, 1))).shape == (4, 3, 2)
 
 
 @pytest.mark.parametrize("func", [
-    lambda n_matrix: index_ratio(np.full((3, 1), 1.5), n_matrix),
-    lambda n_matrix: size_parameter(Quantity(np.linspace(400, 600, 3), 'nm'),
-                                    n_matrix, Quantity(100, 'nm'))],
-    ids=["index_ratio", "size_parameter"])
+    lambda n_matrix: mie.m(np.full((3, 1), 1.5), n_matrix),
+    lambda n_matrix: mie.x(Quantity(np.linspace(400, 600, 3), 'nm'),
+                           n_matrix, Quantity(100, 'nm'))],
+    ids=["m", "x"])
 @pytest.mark.parametrize("n_matrix", [np.array([1.33, 1.34, 1.35]),
                                       np.array([[1.33, 1.34, 1.35]]),
                                       np.full((4, 1), 1.33)],
                          ids=["1D", "varies over layers",
                               "wrong number of wavelengths"])
 def test_n_matrix_shape_rejected(func, n_matrix):
-    """Tests that index_ratio() and size_parameter() raise ValueError for a
-    matrix index that varies over the layer axis (including a 1D array, which
-    would otherwise be treated as varying over layers or broadcast against the
-    wavelengths), or that has a different number of wavelengths from the
-    other inputs. A wavelength-dependent matrix index must have shape
+    """Tests that mie.m() and mie.x() raise ValueError for a matrix index that
+    varies over the layer axis (including a 1D array, which would otherwise be
+    treated as varying over layers or broadcast against the wavelengths), or
+    that has a different number of wavelengths from the other inputs. A
+    wavelength-dependent matrix index must have shape
     (..., num_wavelengths, 1).
 
     """
@@ -159,7 +159,7 @@ def test_n_matrix_shape_rejected(func, n_matrix):
         func(n_matrix)
 
 
-def test_size_parameter_radius_leading_axes():
+def test_x_radius_leading_axes():
     """Tests that leading axes of radius, as for a range of particle sizes,
     are kept in front of the wavelength axis, and that the size parameter is
     2 pi n_matrix r / wavelen at each size and wavelength.
@@ -169,7 +169,7 @@ def test_size_parameter_radius_leading_axes():
     n_matrix = 1.33
     # four homogeneous spheres of different sizes
     radius = Quantity(np.array([[100.0], [150.0], [200.0], [250.0]]), 'nm')
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     assert x.shape == (4, 3, 1)
     expected = (2*np.pi*n_matrix * radius.magnitude[:, np.newaxis, :]
                 / wavelen.magnitude[:, np.newaxis])
@@ -178,7 +178,7 @@ def test_size_parameter_radius_leading_axes():
 
     # four layered spheres with two layers each
     radius = Quantity(np.array([[100.0, 110.0]]*4), 'nm')
-    assert size_parameter(wavelen, n_matrix, radius).shape == (4, 3, 2)
+    assert mie.x(wavelen, n_matrix, radius).shape == (4, 3, 2)
 
 
 # all functions in this class are tested for various combinations of
@@ -818,8 +818,8 @@ class TestVectorizedUserFunctions():
                            'nm')
         # have to transpose m because array of n_particle would otherwise be
         # interpreted as a layered particle
-        m = index_ratio(n_particle, n_matrix).transpose()
-        x = size_parameter(wavelen, n_matrix, radius)
+        m = mie.m(n_particle, n_matrix).transpose()
+        x = mie.x(wavelen, n_matrix, radius)
         num_angle = 1000
         # 0 degree scattering may give differences between RG and Mie, so we
         # compare at a few degrees and higher; also we do a lot of angles to

@@ -19,7 +19,8 @@
 Parts of this module were written with assistance from Claude Opus 5.5.
 """
 
-from .. import Quantity, index_ratio, size_parameter, np, mie, mie_specfuncs
+import numpy as np
+from .. import Quantity, mie, mie_specfuncs
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
@@ -161,8 +162,8 @@ def test_cross_sections_fu_sudiarta_nonabsorbing_medium(method, n_particle,
     absorbing particles.
 
     """
-    m = index_ratio(n_particle, n_matrix)
-    x = size_parameter(wavelen, n_matrix, radius)
+    m = mie.m(n_particle, n_matrix)
+    x = mie.x(wavelen, n_matrix, radius)
     cscat, cext, cabs, _, _ = mie.calc_cross_sections(m, x)
 
     nstop = mie._nstop(x)
@@ -196,8 +197,8 @@ def test_cross_sections_fu_sudiarta_nonabsorbing_particle(method, n_particle,
 
     """
     wavelen = Quantity('500.0 nm')
-    m = index_ratio(n_particle, n_medium)
-    x = size_parameter(wavelen, n_medium, Quantity(radius, 'nm'))
+    m = mie.m(n_particle, n_medium)
+    x = mie.x(wavelen, n_medium, Quantity(radius, 'nm'))
 
     nstop = mie._nstop(np.abs(x))
     coeffs = mie._scatcoeffs(m, x, nstop)
@@ -236,8 +237,8 @@ def test_cross_sections_fu_sudiarta_absorbing_particle(material, n_particle,
     Written with help from Claude Opus 5.5.
 
     """
-    m = index_ratio(n_particle, n_medium)
-    x = size_parameter(wavelen, n_medium, radius)
+    m = mie.m(n_particle, n_medium)
+    x = mie.x(wavelen, n_medium, radius)
 
     nstop = mie._nstop(np.abs(x))
     coeffs = mie._scatcoeffs(m, x, nstop)
@@ -483,9 +484,9 @@ def test_differential_cross_section():
     theta = np.linspace(0, np.pi, 1000)
     distance = Quantity(10000.0, "nm")
 
-    m = index_ratio(n_particle, n_matrix)
+    m = mie.m(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
 
     # With far-field Mie solutions
     I_parperp = mie.calc_ang_scat(m, x, theta)
@@ -575,8 +576,8 @@ def test_integrated_intensity_nonabsorbing_limit(n_particle, radius, n_matrix,
     wavelen = Quantity('400.0 nm')
     theta = np.linspace(0, np.pi, 1000)
 
-    m = index_ratio(np.array(n_particle), n_matrix)
-    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), "nm"))
+    m = mie.m(np.array(n_particle), n_matrix)
+    x = mie.x(wavelen, n_matrix, Quantity(np.array(radius), "nm"))
     k = 2*np.pi*n_matrix/wavelen
     kd = (k*Quantity(distance, "nm")).to("").magnitude
     cscat_mie = mie.calc_cross_sections(m, x)[0]
@@ -633,9 +634,9 @@ def test_near_field_flux_absorbing_medium(n_matrix):
     radius = Quantity(150.0, 'nm')
     theta = np.linspace(0, np.pi, 10000)
 
-    m = index_ratio(n_particle, n_matrix)
+    m = mie.m(n_particle, n_matrix)
     k = 2*np.pi*n_matrix/wavelen
-    x = size_parameter(wavelen, n_matrix, radius)
+    x = mie.x(wavelen, n_matrix, radius)
     coeffs = mie._scatcoeffs(m, x, mie._nstop(np.abs(x)))
     cscat_sudiarta = mie._cross_sections_complex_medium_sudiarta(*coeffs,
                                                                  x)[0]
@@ -715,8 +716,8 @@ def test_extinction_plane_detector(n_particle, n_matrix, radius):
 
     """
     wavelen = Quantity('400.0 nm')
-    m = index_ratio(np.array(n_particle), n_matrix)
-    x = size_parameter(wavelen, n_matrix, Quantity(np.array(radius), 'nm'))
+    m = mie.m(np.array(n_particle), n_matrix)
+    x = mie.x(wavelen, n_matrix, Quantity(np.array(radius), 'nm'))
     cext = mie.calc_cross_sections(m, x)[1]
 
     # The detector is far enough away that kz >> 1 and z >> radius, so that
@@ -776,8 +777,8 @@ def mie_sphere():
     """m and x for the sphere used in the polarization tests"""
     wavelen = Quantity('658.0 nm')
     radius = Quantity('0.85 um')
-    m = index_ratio(1.59 + 1e-4j, 1.00)
-    x = size_parameter(wavelen, 1.00, radius)
+    m = mie.m(1.59 + 1e-4j, 1.00)
+    x = mie.x(wavelen, 1.00, radius)
     return m, x
 
 
@@ -874,9 +875,9 @@ def test_calc_ang_scat_phi_broadcasting():
     """
     wavelen = Quantity(np.array([400.0, 500.0, 600.0]), 'nm')
     radius = Quantity('0.25 um')
-    # index_ratio() returns shape (1, 1); make same for each wavelength
-    m = index_ratio(1.59 + 1e-4j, 1.00).repeat(3, axis=0)
-    x = size_parameter(wavelen, 1.00, radius)
+    # mie.m() returns shape (1, 1); make same for each wavelength
+    m = mie.m(1.59 + 1e-4j, 1.00).repeat(3, axis=0)
+    x = mie.x(wavelen, 1.00, radius)
     thetas = np.linspace(0, np.pi, 11)
     # different set of phis for each wavelength
     phis = np.linspace(0, 2*np.pi, 7) + np.array([[0.0], [0.1], [0.2]])
