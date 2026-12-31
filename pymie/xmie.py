@@ -52,6 +52,18 @@ angles are placed along an integer ``theta_index`` (or ``phi_index``) dimension
 in the output of calculations, with coordinates ``theta`` (in radians) and
 ``theta_degree``.
 
+A DataArray of angles must have a ``theta_index`` (or ``phi_index``)
+dimension, along which the angles vary. Its other dimensions are broadcast by
+name against the other inputs. For example, angles that depend on wavelength
+can be specified with dimensions (``wavelength``, ``theta_index``). Angles
+theta and phi form a grid along ``theta_index`` and ``phi_index``, but they can
+also be paired through their other dimensions: for a detector with pixels
+along dimensions ``x`` and ``y``, theta and phi with dimensions (``x``, ``y``,
+``theta_index``) and (``x``, ``y``, ``phi_index``), where ``theta_index`` and
+``phi_index`` have length 1, give the result at each pixel. A DataArray of
+angles gets ``theta`` and ``theta_degree`` (or ``phi`` and ``phi_degree``) as
+coordinates.
+
 A refractive index can be a number or a DataArray. Typically, one would specify
 the index as a DataArray to account for dispersion. In that case the DataArray
 should have a ``wavelength`` dimension, with one value for each input
@@ -165,12 +177,14 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
         with a ``layer`` dimension.
     n_matrix : complex or xarray.DataArray
         Refractive index of the matrix.
-    theta : pint.Quantity [angle] or array-like
-        Scattering angles, one-dimensional.
-    phi : pint.Quantity [angle] or array-like, optional
+    theta : pint.Quantity [angle], array-like, or xarray.DataArray
+        Scattering angles, one-dimensional or a DataArray in radians with a
+        ``theta_index`` dimension (see the module docstring).
+    phi : pint.Quantity [angle], array-like, or xarray.DataArray, optional
         Azimuthal angles of the scattering plane, measured from the x-axis,
-        one-dimensional. If given, the result is calculated on the grid of
-        `theta` and `phi`.
+        one-dimensional or a DataArray in radians with a ``phi_index``
+        dimension. If given, the result is calculated on the grid of `theta`
+        and `phi`.
     polarization : ``pymie.UNPOLARIZED`` or 2-tuple, optional
         Polarization state of the incident light: ``pymie.UNPOLARIZED`` (the
         default) or a Jones vector such as ``pymie.X_POLARIZED`` (see
@@ -265,7 +279,8 @@ def integrated_cross_section(diff_cs, phi_min=0.0, phi_max=2*np.pi):
     Raises
     ------
     ValueError
-        If `diff_cs` does not have the ``"incident polarization"`` attribute.
+        If `diff_cs` does not have the ``"incident polarization"`` attribute,
+        or if the azimuthal angles of `diff_cs` have more than one dimension.
     """
     if Attr.INCIDENT_POLARIZATION not in diff_cs.attrs:
         raise ValueError("diff_cs must have an \"incident polarization\" "
@@ -285,6 +300,11 @@ def integrated_cross_section(diff_cs, phi_min=0.0, phi_max=2*np.pi):
               "phi_min": phi_min, "phi_max": phi_max}
     if Coord.PHIIDX in diff_cs.dims:
         dscat_core_dims = [Coord.THETAIDX, Coord.PHIIDX, Coord.POL]
+        # phis is a keyword argument of mie.integrate_intensity(), which
+        # apply_ufunc can't broadcast, so we pass it as a NumPy array. It must
+        # be one-dimensional, or it would not line up with the intensity
+        if diff_cs[Coord.PHI].ndim > 1:
+            raise ValueError("to integrate, phi must be one-dimensional")
         kwargs["phis"] = diff_cs[Coord.PHI].to_numpy()
     input_core_dims = [dscat_core_dims, [Coord.THETAIDX]]
     if Coord.KD in diff_cs.coords:
@@ -315,8 +335,9 @@ def scattering_amplitudes(wavelength, radius, n_particle, n_matrix, theta):
         with a ``layer`` dimension.
     n_matrix : complex or xarray.DataArray
         Refractive index of the matrix.
-    theta : pint.Quantity [angle] or array-like
-        Scattering angles, one-dimensional.
+    theta : pint.Quantity [angle], array-like, or xarray.DataArray
+        Scattering angles, one-dimensional or a DataArray in radians with a
+        ``theta_index`` dimension (see the module docstring).
 
     Returns
     -------
@@ -343,11 +364,30 @@ def scattering_amplitudes(wavelength, radius, n_particle, n_matrix, theta):
 def _angles(value, coord_name):
     """Convert angles to a DataArray in radians.
 
-    A Quantity is converted with `Quantity.to_dataarray`; plain numbers are
-    taken to be in radians, and a DataArray is returned unchanged.
+    A Quantity is converted with `Quantity.to_dataarray`, and plain numbers
+    are taken to be in radians. A DataArray is taken to be in radians and gets
+    the angles in radians and degrees as coordinates.
+
+    Raises
+    ------
+    ValueError
+        If `value` is a DataArray without a `coord_name` dimension.
     """
     if isinstance(value, xr.DataArray):
-        return value
+        if coord_name not in value.dims:
+            raise ValueError(f"angles given as a DataArray must have a "
+                             f"{coord_name} dimension")
+        if coord_name == Coord.THETAIDX:
+            name, name_degree = Coord.THETA, Coord.THETA_DEGREE
+            long_name = "scattering angle"
+        else:
+            name, name_degree = Coord.PHI, Coord.PHI_DEGREE
+            long_name = "azimuthal angle"
+        return value.assign_coords({
+            name: (value.dims, value.data,
+                   {"long_name": long_name, "units": "rad"}),
+            name_degree: (value.dims, np.rad2deg(value.data),
+                          {"long_name": long_name, "units": "deg"})})
     if not isinstance(value, Quantity):
         value = Quantity(value, "rad")
     return value.to_dataarray(coord_name)

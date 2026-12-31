@@ -299,6 +299,79 @@ class TestAngular():
                                              thetas)
         assert_equal(diff_cs.values, diff_cs_q.values)
 
+    def test_angles_as_dataarray(self):
+        """Tests angles that depend on wavelength, given as a DataArray."""
+        # a different range of angles at each wavelength
+        thetas = (self.theta.to("rad").magnitude
+                  * np.array([1.0, 0.9, 0.8])[:, np.newaxis])
+        theta = xr.DataArray(thetas, dims=(Coord.WAVELEN, Coord.THETAIDX))
+        diff_cs = differential_cross_section(self.wavelength, self.radius,
+                                             self.n_particle, self.n_matrix,
+                                             theta)
+        assert diff_cs.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.THETAIDX,
+                                Coord.POL)
+        m, x, k = mie_inputs(self.wavelength, self.radius, self.n_particle,
+                             self.n_matrix)
+        dscat = (mie.calc_ang_scat(m, x, thetas)
+                 / np.abs(k[:, np.newaxis, np.newaxis])**2)
+        assert_equal(diff_cs.sel({Coord.POL: ["par", "perp"]}).values, dscat)
+        assert diff_cs[Coord.THETA].dims == (Coord.WAVELEN, Coord.THETAIDX)
+        assert_equal(diff_cs[Coord.THETA].values, thetas)
+        assert_equal(diff_cs[Coord.THETA_DEGREE].values, np.rad2deg(thetas))
+
+        amplitudes = scattering_amplitudes(self.wavelength, self.radius,
+                                           self.n_particle, self.n_matrix,
+                                           theta)
+        s1, s2 = mie.amplitude_scattering_matrix(m, x, thetas)
+        assert_equal(amplitudes.sel({Coord.POL: "par"}).values, s2)
+        assert_equal(amplitudes.sel({Coord.POL: "perp"}).values, s1)
+
+        expected = mie.integrate_intensity(dscat, thetas,
+                                           polarization=UNPOLARIZED)
+        assert_equal(integrated_cross_section(diff_cs).values, expected)
+
+    def test_angles_on_detector(self):
+        """Tests angles paired at each pixel of a detector, through the pixel
+        dimensions, with theta_index and phi_index of length 1."""
+        distance = 5.0
+        x_pixel = xr.DataArray(np.linspace(-10.0, 10.0, 5), dims="x")
+        y_pixel = xr.DataArray(np.linspace(-10.0, 10.0, 4), dims="y")
+        r = np.sqrt(x_pixel**2 + y_pixel**2 + distance**2)
+        theta = np.arccos(distance/r).expand_dims(
+            {Coord.THETAIDX: 1}, axis=-1)
+        # phi has dimensions (y, x), in the opposite order from theta, so
+        # that the pixels must be paired by name
+        phi = np.arctan2(y_pixel, x_pixel).expand_dims(
+            {Coord.PHIIDX: 1}, axis=-1)
+        diff_cs = differential_cross_section(self.wavelength, self.radius,
+                                             self.n_particle, self.n_matrix,
+                                             theta, phi=phi,
+                                             polarization=X_POLARIZED)
+        assert diff_cs.dims == (Coord.RADIUS, Coord.WAVELEN, "x", "y",
+                                Coord.THETAIDX, Coord.PHIIDX, Coord.POL)
+        # the pixel dimensions are angle_leading_dims in mie, which broadcast
+        # against axes of length 1 in m and x
+        m, x, k = mie_inputs(self.wavelength, self.radius, self.n_particle,
+                             self.n_matrix)
+        m = m[:, np.newaxis, np.newaxis, :]
+        x = x[:, :, np.newaxis, np.newaxis, :]
+        thetas = theta.values
+        phis = phi.transpose("x", "y", Coord.PHIIDX).values
+        expected = (mie.calc_ang_scat(m, x, thetas, phis=phis,
+                                      polarization=X_POLARIZED)
+                    / np.abs(k[:, np.newaxis, np.newaxis, np.newaxis,
+                               np.newaxis, np.newaxis])**2)
+        assert_equal(diff_cs.sel({Coord.POL: ["par", "perp"]}).values,
+                     expected)
+
+    def test_angles_without_index_dimension(self):
+        """Angles given as a DataArray must have a theta_index (or phi_index)
+        dimension."""
+        theta = xr.DataArray(self.theta.to("rad").magnitude, dims="detector")
+        with pytest.raises(ValueError):
+            differential_cross_section(self.wavelength, self.radius,
+                                       self.n_particle, self.n_matrix, theta)
+
     def test_integrated_cross_section(self):
         """Tests that integrated_cross_section() calls
         mie.integrate_intensity() as specified and labels the output."""
