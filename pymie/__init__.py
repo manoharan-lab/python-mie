@@ -24,6 +24,7 @@ For the history of this package, see the Notes in `pymie.mie`.
 
 from .quantity import ureg, Quantity, LENGTH_UNIT  # noqa: F401
 from .metadata import Coord, Attr  # noqa: F401
+from .xmie import cross_sections, efficiencies  # noqa: F401
 
 # structcol's tests use pymie.size_parameter() and pymie.q(); keep these names
 # until those tests call mie.x() and mie.q()
