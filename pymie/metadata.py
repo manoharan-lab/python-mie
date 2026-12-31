@@ -21,6 +21,10 @@ class Coord():
     """Names of dimensions and coordinates in `xarray` objects."""
 
     WAVELEN = "wavelength"
+    RADIUS = "radius"
+    # coordinates with wavelengths and radii in the units given by the user
+    WAVELEN_USER = "wavelength_user"
+    RADIUS_USER = "radius_user"
     # layers of a multilayer sphere
     LAYER = "layer"
     # polar and azimuthal angles for scattering
@@ -30,6 +34,9 @@ class Coord():
     # and PHIIDX refer to integer indexes of the angles
     THETAIDX = "theta_index"
     PHIIDX = "phi_index"
+    # angles in degrees
+    THETA_DEGREE = "theta_degree"
+    PHI_DEGREE = "phi_degree"
     # polarization channel for scattering calculations: "par" and "perp" for
     # the channels parallel and perpendicular to the scattering plane, and
     # "total" for their sum

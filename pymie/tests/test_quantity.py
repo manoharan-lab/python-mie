@@ -54,6 +54,10 @@ def test_to_preferred_other_units():
         Quantity(1.0, "s").to_preferred()
 
 
+# abbreviated unit string that pint gives for the preferred unit of length
+LENGTH_UNIT_STR = f"{LENGTH_UNIT:~P}"
+
+
 def test_to_dataarray_wavelength():
     """Test that wavelengths specified as Quantity objects are converted and
     stored correctly in DataArrays.
@@ -64,15 +68,54 @@ def test_to_dataarray_wavelength():
     assert_allclose(da.values, [0.4, 0.5])
     assert_allclose(da[Coord.WAVELEN].values, [0.4, 0.5])
     assert da.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
+    assert da[Coord.WAVELEN].attrs["units"] == LENGTH_UNIT_STR
+
+    # the values as given are kept in a coordinate, which is not indexed
+    assert_equal(da[Coord.WAVELEN_USER].values, [400.0, 500.0])
+    assert da[Coord.WAVELEN_USER].attrs["units"] == "nm"
+    assert da[Coord.WAVELEN_USER].dims == (Coord.WAVELEN,)
+    assert Coord.WAVELEN_USER not in da.indexes
 
     # a single wavelength gives a dimension of length 1
     da = Quantity(633.0, "nm").to_dataarray(Coord.WAVELEN)
     assert da.dims == (Coord.WAVELEN,)
     assert da.shape == (1,)
 
+    with pytest.raises(ValueError):
+        Quantity(np.ones((2, 2)), "nm").to_dataarray(Coord.WAVELEN)
 
-@pytest.mark.parametrize("coord", [Coord.THETAIDX, Coord.PHIIDX])
-def test_to_dataarray_angles(coord):
+
+def test_to_dataarray_radius():
+    """Test that radii are converted and stored correctly in DataArrays,
+    including radii of layered particles."""
+    radius = Quantity(np.array([100.0, 200.0]), "nm")
+    da = radius.to_dataarray(Coord.RADIUS)
+    assert da.dims == (Coord.RADIUS,)
+    assert_allclose(da.values, [0.1, 0.2])
+    assert_allclose(da[Coord.RADIUS].values, [0.1, 0.2])
+    assert_equal(da[Coord.RADIUS_USER].values, [100.0, 200.0])
+    assert da.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
+
+    da = Quantity(500.0, "nm").to_dataarray(Coord.RADIUS)
+    assert da.dims == (Coord.RADIUS,)
+    assert da.shape == (1,)
+
+    # a 2D array is (sizes, layers), labeled by the outer radius
+    radius = Quantity(np.array([[100.0, 120.0], [150.0, 170.0]]), "nm")
+    da = radius.to_dataarray(Coord.RADIUS)
+    assert da.dims == (Coord.RADIUS, Coord.LAYER)
+    assert_allclose(da.values, [[0.1, 0.12], [0.15, 0.17]])
+    assert_allclose(da[Coord.RADIUS].values, [0.12, 0.17])
+    assert_equal(da[Coord.RADIUS_USER].values, [120.0, 170.0])
+
+    with pytest.raises(ValueError):
+        Quantity(np.ones((2, 2, 2)), "nm").to_dataarray(Coord.RADIUS)
+
+
+@pytest.mark.parametrize("coord, name, name_degree", [
+    (Coord.THETAIDX, Coord.THETA, Coord.THETA_DEGREE),
+    (Coord.PHIIDX, Coord.PHI, Coord.PHI_DEGREE)])
+def test_to_dataarray_angles(coord, name, name_degree):
     """Test that angles specified as Quantity objects in degrees are converted
     to DataArrays with radians and a new coordinate for the angle index."""
     angles = Quantity(np.array([0.0, 90.0, 180.0]), "deg")
@@ -80,6 +123,18 @@ def test_to_dataarray_angles(coord):
     assert da.dims == (coord,)
     assert_equal(da[coord].values, [0, 1, 2])
     assert_allclose(da.values, [0, np.pi/2, np.pi])
+    assert_allclose(da[name].values, [0, np.pi/2, np.pi])
+    assert_allclose(da[name_degree].values, [0.0, 90.0, 180.0])
+    assert da[name].attrs["units"] == "rad"
+    assert da[name_degree].attrs["units"] == "deg"
+
+    # the coordinate in radians is indexed, so that it can be used for
+    # selection; the one in degrees is not
+    assert_allclose(da.sel({name: np.pi/2}).values, np.pi/2)
+    assert name_degree not in da.indexes
+
+    # a single angle gives a dimension of length 1
+    assert Quantity(10.0, "deg").to_dataarray(coord).shape == (1,)
 
 
 def test_to_dataarray_no_coordinate():
