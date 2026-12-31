@@ -14,7 +14,13 @@
 #
 # You should have received a copy of the GNU General Public License along with
 # this package. If not, see <https://www.gnu.org/licenses/>.
-"""Names of coordinates and attributes for DataArrays and Datasets."""
+"""Names of coordinates and attributes, and polarization states of light.
+
+The coordinate names are used for labeling DataArrays and Datasets, and
+attributes are used to add metadata. The names of polarization states are
+convenient aliases for different Jones vectors (or for unpolarized light, which
+cannot be represented by a Jones vector).
+"""
 
 
 class Coord():
@@ -47,3 +53,13 @@ class Attr():
     """Names of metadata (attributes) in `xarray` objects."""
 
     LENGTH_UNIT = "length unit"
+
+
+# Polarization states of the incident light, for the scattering functions in
+# mie and xmie. A polarization state is either UNPOLARIZED or a Jones vector
+# (E_x, E_y) for light traveling along z, which can be complex to describe
+# elliptical polarization. X_POLARIZED and Y_POLARIZED are the Jones vectors
+# for light linearly polarized along x and y.
+UNPOLARIZED = "unpolarized"
+X_POLARIZED = (1, 0)
+Y_POLARIZED = (0, 1)

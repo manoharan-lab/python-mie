@@ -27,8 +27,9 @@ import pytest
 import xarray as xr
 from numpy.testing import assert_allclose, assert_equal
 
-from .. import Quantity, LENGTH_UNIT, Coord, Attr, mie, xmie
-from .. import cross_sections, efficiencies
+from .. import Quantity, LENGTH_UNIT, Coord, Attr, mie, xmie, X_POLARIZED
+from .. import (cross_sections, efficiencies, differential_cross_section,
+                scattering_amplitudes)
 
 
 WAVELENGTH = Quantity(np.array([450.0, 550.0, 650.0]), "nm")
@@ -46,15 +47,13 @@ class TestMXK():
     def test_values(self):
         # make sure _mxk() returns values in the correct units
         m, x, k = xmie._mxk(WAVELENGTH, RADIUS, N_PARTICLE, N_MATRIX)
-        assert m.dims == x.dims == (Coord.WAVELEN, Coord.LAYER, Coord.RADIUS)
+        assert m.dims == x.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.LAYER)
         m_np = mie.m(N_PARTICLE.values[:, np.newaxis], N_MATRIX)
         x_np = mie.x(WAVELENGTH, N_MATRIX, RADIUS[:, np.newaxis])
         assert_equal(m.isel({Coord.RADIUS: 0}).values, m_np)
         # x is computed in standard units and in a different order from
         # mie.x(), so the two can differ by a few roundings
-        assert_allclose(x.transpose(Coord.RADIUS, Coord.WAVELEN,
-                                    Coord.LAYER).values,
-                        x_np, rtol=4*np.finfo(float).eps)
+        assert_allclose(x.values, x_np, rtol=4*np.finfo(float).eps)
         assert_allclose(k.values,
                         2*np.pi*N_MATRIX/WAVELENGTH.to(LENGTH_UNIT).magnitude)
 
@@ -105,10 +104,11 @@ class TestMXK():
 
 
 def mie_inputs():
-    """m, x, and k for the test inputs, computed with mie.m() and mie.x(),
-    with the leading axes (radius, wavelength). The lengths are converted to
-    standard units first, so that the results are the same as those of
-    xmie._mxk() to the last bit."""
+    """m, x, and k for the test inputs, computed with mie.m() and mie.x().
+
+    The leading axes of x are (radius, wavelength), as in the outputs of xmie.
+    The lengths are converted to standard units first, so that the results are
+    the same as those of xmie._mxk() to the last bit."""
     wavelength = WAVELENGTH.to(LENGTH_UNIT)
     x = mie.x(wavelength, N_MATRIX, RADIUS.to(LENGTH_UNIT)[:, np.newaxis])
     m = mie.m(N_PARTICLE.values[:, np.newaxis], N_MATRIX)
@@ -122,16 +122,13 @@ def test_cross_sections():
     cs = cross_sections(WAVELENGTH, RADIUS, N_PARTICLE, N_MATRIX)
     m, x, k = mie_inputs()
     expected = mie.calc_cross_sections(m, x)
-    dims = (Coord.WAVELEN, Coord.RADIUS)
     for var, e in zip(["cscat", "cext", "cabs", "cback"], expected[:4]):
-        assert cs[var].dims == dims
-        assert_equal(cs[var].transpose(Coord.RADIUS, Coord.WAVELEN).values,
-                     e/np.abs(k)**2)
+        assert cs[var].dims == (Coord.RADIUS, Coord.WAVELEN)
+        assert_equal(cs[var].values, e/np.abs(k)**2)
         assert cs[var].attrs["units"] == f"{LENGTH_UNIT**2:~P}"
         assert cs[var].attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
         assert "long_name" in cs[var].attrs
-    assert_equal(cs["g"].transpose(Coord.RADIUS, Coord.WAVELEN).values,
-                 expected[4])
+    assert_equal(cs["g"].values, expected[4])
     assert "units" not in cs["g"].attrs
 
     # coordinates in standard units and as given
@@ -147,9 +144,8 @@ def test_efficiencies():
     m, x, _ = mie_inputs()
     expected = mie.calc_efficiencies(m, x)
     for var, e in zip(["qscat", "qext", "qback"], expected):
-        assert qs[var].dims == (Coord.WAVELEN, Coord.RADIUS)
-        assert_equal(qs[var].transpose(Coord.RADIUS, Coord.WAVELEN).values,
-                     e)
+        assert qs[var].dims == (Coord.RADIUS, Coord.WAVELEN)
+        assert_equal(qs[var].values, e)
         assert "long_name" in qs[var].attrs
 
 
@@ -158,16 +154,16 @@ def test_scalar_inputs():
     """
     cs = cross_sections(Quantity(633.0, "nm"), Quantity(500.0, "nm"), 1.59,
                         1.33)
-    assert cs["cscat"].dims == (Coord.WAVELEN, Coord.RADIUS)
+    assert cs["cscat"].dims == (Coord.RADIUS, Coord.WAVELEN)
     assert cs["cscat"].shape == (1, 1)
 
 
 def test_index_dimension():
     """A calculation over a range of indices has the index as a dimension
-    and coordinate, after wavelength and radius."""
+    and coordinate, after radius and wavelength."""
     n_particle = xr.DataArray(np.linspace(1.35, 2.0, 5), dims="n_particle")
     qs = efficiencies(Quantity(633.0, "nm"), RADIUS, n_particle, 1.33)
-    assert qs["qext"].dims == (Coord.WAVELEN, Coord.RADIUS, "n_particle")
+    assert qs["qext"].dims == (Coord.RADIUS, Coord.WAVELEN, "n_particle")
     assert_equal(qs["n_particle"].values, n_particle.values)
 
 
@@ -178,5 +174,91 @@ def test_layered_particles():
     radius = Quantity(np.stack([core, core + 20], axis=-1), "nm")
     n_particle = xr.DataArray([1.59, 1.45], dims=Coord.LAYER)
     cs = cross_sections(Quantity(633.0, "nm"), radius, n_particle, 1.33)
-    assert cs["cscat"].dims == (Coord.WAVELEN, Coord.RADIUS)
+    assert cs["cscat"].dims == (Coord.RADIUS, Coord.WAVELEN)
     assert_equal(cs[Coord.RADIUS_USER].values, core + 20)
+
+
+THETA = Quantity(np.linspace(10.0, 170.0, 9), "deg")
+
+
+def test_differential_cross_section():
+    """Tests that differential_cross_section() calls mie.calc_ang_scat() as
+    specified and labels the output."""
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, THETA)
+    assert diff_cs.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.THETAIDX,
+                            Coord.POL)
+    assert_equal(diff_cs[Coord.POL].values, ["par", "perp", "total"])
+    m, x, k = mie_inputs()
+    thetas = THETA.to("rad").magnitude
+    expected = (mie.calc_ang_scat(m, x, thetas)
+                / np.abs(k[:, np.newaxis, np.newaxis])**2)
+    channels = diff_cs.sel({Coord.POL: ["par", "perp"]})
+    assert_equal(channels.values, expected)
+    assert_equal(diff_cs.sel({Coord.POL: "total"}).values,
+                 channels.sum(Coord.POL).values)
+    assert diff_cs.attrs["units"] == f"{LENGTH_UNIT**2:~P}/sr"
+    assert diff_cs.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
+
+    # angle coordinates in radians and degrees
+    assert_allclose(diff_cs[Coord.THETA].values, thetas)
+    assert_allclose(diff_cs[Coord.THETA_DEGREE].values, THETA.magnitude)
+
+
+def test_differential_cross_section_phi():
+    """Tests the theta-phi grid and the polarization of the incident light."""
+    phi = Quantity(np.linspace(0.0, 360.0, 7), "deg")
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, THETA, phi=phi,
+                                         polarization=X_POLARIZED)
+    assert diff_cs.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.THETAIDX,
+                            Coord.PHIIDX, Coord.POL)
+    m, x, k = mie_inputs()
+    expected = (mie.calc_ang_scat(m, x, THETA.to("rad").magnitude,
+                                  phis=phi.to("rad").magnitude,
+                                  polarization=X_POLARIZED)
+                / np.abs(k[:, np.newaxis, np.newaxis, np.newaxis])**2)
+    channels = diff_cs.sel({Coord.POL: ["par", "perp"]})
+    assert_equal(channels.values, expected)
+    assert_allclose(diff_cs[Coord.PHI_DEGREE].values, phi.magnitude)
+
+
+def test_differential_cross_section_distance():
+    """Tests that the distance is passed to mie.calc_ang_scat() as kd, which
+    attenuates the intensity in an absorbing matrix."""
+    n_matrix = 1.33 + 0.001j
+    distance = Quantity(10.0, "um")
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         n_matrix, THETA, distance=distance)
+    wavelength = WAVELENGTH.to(LENGTH_UNIT)
+    x = mie.x(wavelength, n_matrix, RADIUS.to(LENGTH_UNIT)[:, np.newaxis])
+    m = mie.m(N_PARTICLE.values[:, np.newaxis], n_matrix)
+    k = 2*np.pi*n_matrix/wavelength.magnitude
+    kd = k*distance.to(LENGTH_UNIT).magnitude
+    expected = (mie.calc_ang_scat(m, x, THETA.to("rad").magnitude, kd=kd)
+                / np.abs(k[:, np.newaxis, np.newaxis])**2)
+    assert_equal(diff_cs.sel({Coord.POL: ["par", "perp"]}).values, expected)
+
+
+def test_scattering_amplitudes():
+    """Tests that scattering_amplitudes() calls
+    mie.amplitude_scattering_matrix() as specified, with S2 as the parallel
+    channel and S1 as the perpendicular channel."""
+    amplitudes = scattering_amplitudes(WAVELENGTH, RADIUS, N_PARTICLE,
+                                       N_MATRIX, THETA)
+    assert amplitudes.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.THETAIDX,
+                               Coord.POL)
+    m, x, _ = mie_inputs()
+    s1, s2 = mie.amplitude_scattering_matrix(m, x, THETA.to("rad").magnitude)
+    assert_equal(amplitudes.sel({Coord.POL: "par"}).values, s2)
+    assert_equal(amplitudes.sel({Coord.POL: "perp"}).values, s1)
+
+
+def test_angles_in_radians():
+    """Tests that plain numbers for angles are taken to be in radians."""
+    thetas = THETA.to("rad").magnitude
+    diff_cs_q = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                           N_MATRIX, THETA)
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, thetas)
+    assert_equal(diff_cs.values, diff_cs_q.values)

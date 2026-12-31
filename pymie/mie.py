@@ -178,15 +178,8 @@ from scipy.special import factorial
 from . import mie_specfuncs
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
 from .quantity import ureg, Quantity
-
-# Polarization states of the incident light, for calc_ang_scat() and
-# integrate_intensity(). A polarization state is either UNPOLARIZED or a Jones
-# vector (E_x, E_y) for light traveling along z, which can be complex to
-# describe elliptical polarization. X_POLARIZED and Y_POLARIZED are the Jones
-# vectors for light linearly polarized along x and y.
-UNPOLARIZED = "unpolarized"
-X_POLARIZED = (1, 0)
-Y_POLARIZED = (0, 1)
+# make polarization states available as mie.UNPOLARIZED, etc.
+from .metadata import UNPOLARIZED, X_POLARIZED, Y_POLARIZED  # noqa: F401
 
 
 ##################

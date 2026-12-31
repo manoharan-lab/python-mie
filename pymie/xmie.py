@@ -68,7 +68,7 @@ import numpy as np
 import xarray as xr
 
 from . import mie
-from .metadata import Coord, Attr
+from .metadata import Coord, Attr, UNPOLARIZED
 from .quantity import Quantity, LENGTH_UNIT
 
 
@@ -109,7 +109,7 @@ def cross_sections(wavelength, radius, n_particle, n_matrix):
                                  outputs[:4], names):
         ds[var] = (output/np.abs(k)**2).assign_attrs(long_name=name, **area)
     ds["g"] = outputs[4].assign_attrs(long_name="asymmetry parameter")
-    return _standard_order(ds)
+    return ds
 
 
 def efficiencies(wavelength, radius, n_particle, n_matrix):
@@ -144,7 +144,141 @@ def efficiencies(wavelength, radius, n_particle, n_matrix):
     ds = xr.Dataset()
     for var, output, name in zip(["qscat", "qext", "qback"], outputs, names):
         ds[var] = output.assign_attrs(long_name=name)
-    return _standard_order(ds)
+    return ds
+
+
+def differential_cross_section(wavelength, radius, n_particle, n_matrix,
+                               theta, phi=None, polarization=UNPOLARIZED,
+                               distance=None):
+    """Calculate the differential scattering cross section.
+
+    Parameters
+    ----------
+    wavelength : pint.Quantity [length]
+        Wavelength or wavelengths in vacuum, scalar or one-dimensional.
+    radius : pint.Quantity [length]
+        Radius of the particle, or radii of several particles
+        (one-dimensional). For layered particles, the outer radius of each
+        layer, with shape (num_sizes, num_layers).
+    n_particle : complex or xarray.DataArray
+        Refractive index of the particle. For a layered particle, a DataArray
+        with a ``layer`` dimension.
+    n_matrix : complex or xarray.DataArray
+        Refractive index of the matrix.
+    theta : pint.Quantity [angle] or array-like
+        Scattering angles, one-dimensional.
+    phi : pint.Quantity [angle] or array-like, optional
+        Azimuthal angles of the scattering plane, measured from the x-axis,
+        one-dimensional. If given, the result is calculated on the grid of
+        `theta` and `phi`.
+    polarization : ``pymie.UNPOLARIZED`` or 2-tuple, optional
+        Polarization state of the incident light: ``pymie.UNPOLARIZED`` (the
+        default) or a Jones vector such as ``pymie.X_POLARIZED`` (see
+        `pymie.mie.calc_ang_scat`).
+    distance : pint.Quantity [length], optional
+        Distance from the center of the particle. If given, the intensity is
+        attenuated by absorption in the matrix over this distance (see
+        `pymie.mie.calc_ang_scat`). If not given, the cross section is
+        normalized by the incident intensity at the center of the particle.
+
+    Returns
+    -------
+    xarray.DataArray
+        Differential scattering cross section in standard units of area per
+        steradian, as calculated by `pymie.mie.calc_ang_scat`, along a
+        ``polarization`` dimension with the channels parallel (``"par"``) and
+        perpendicular (``"perp"``) to the scattering plane and their sum
+        (``"total"``).
+    """
+    m, x, k = _mxk(wavelength, radius, n_particle, n_matrix)
+    theta = _angles(theta, Coord.THETAIDX)
+    args, input_core_dims = [m, x, theta], [[Coord.LAYER], [Coord.LAYER],
+                                            [Coord.THETAIDX]]
+    output_core_dims = [Coord.THETAIDX, Coord.POL]
+    if distance is None:
+        args.append(None)
+    else:
+        if not isinstance(distance, Quantity):
+            distance = Quantity(distance, LENGTH_UNIT)
+        # kd must have the same leading axes as m and x
+        kd = (k*distance.to_preferred().magnitude).broadcast_like(
+            x.isel({Coord.LAYER: 0}, drop=True))
+        args.append(kd)
+    input_core_dims.append([])
+    if phi is not None:
+        phi = _angles(phi, Coord.PHIIDX)
+        args.append(phi)
+        input_core_dims.append([Coord.PHIIDX])
+        output_core_dims = [Coord.THETAIDX, Coord.PHIIDX, Coord.POL]
+    intensity = xr.apply_ufunc(mie.calc_ang_scat, *args,
+                               kwargs={"polarization": polarization},
+                               input_core_dims=input_core_dims,
+                               output_core_dims=[output_core_dims])
+    # mie.calc_ang_scat returns nondimensionalized cross sections.  We
+    # divide by |k|^2 to get cross sections in standard units.
+    diff_cs = intensity/np.abs(k)**2
+    diff_cs = diff_cs.assign_coords({Coord.POL: ["par", "perp"]})
+    total = diff_cs.sum(Coord.POL).assign_coords({Coord.POL: "total"})
+    diff_cs = xr.concat([diff_cs, total], dim=Coord.POL)
+    diff_cs = diff_cs.assign_attrs(long_name=("differential scattering "
+                                              "cross section"),
+                                   units=f"{LENGTH_UNIT**2:~P}/sr",
+                                   **{Attr.LENGTH_UNIT: LENGTH_UNIT})
+    return diff_cs
+
+
+def scattering_amplitudes(wavelength, radius, n_particle, n_matrix, theta):
+    """Calculate the amplitude scattering matrix elements S1 and S2.
+
+    Parameters
+    ----------
+    wavelength : pint.Quantity [length]
+        Wavelength or wavelengths in vacuum, scalar or one-dimensional.
+    radius : pint.Quantity [length]
+        Radius of the particle, or radii of several particles
+        (one-dimensional). For layered particles, the outer radius of each
+        layer, with shape (num_sizes, num_layers).
+    n_particle : complex or xarray.DataArray
+        Refractive index of the particle. For a layered particle, a DataArray
+        with a ``layer`` dimension.
+    n_matrix : complex or xarray.DataArray
+        Refractive index of the matrix.
+    theta : pint.Quantity [angle] or array-like
+        Scattering angles, one-dimensional.
+
+    Returns
+    -------
+    xarray.DataArray
+        Complex amplitudes, as calculated by
+        `pymie.mie.amplitude_scattering_matrix`, along a ``polarization``
+        dimension: S2 for the channel parallel to the scattering plane
+        (``"par"``) and S1 for the channel perpendicular to it (``"perp"``).
+    """
+    m, x, _ = _mxk(wavelength, radius, n_particle, n_matrix)
+    theta = _angles(theta, Coord.THETAIDX)
+    s1, s2 = xr.apply_ufunc(mie.amplitude_scattering_matrix, m, x, theta,
+                            input_core_dims=[[Coord.LAYER], [Coord.LAYER],
+                                             [Coord.THETAIDX]],
+                            output_core_dims=[[Coord.THETAIDX]]*2)
+    amplitudes = xr.concat([s2, s1], dim=Coord.POL)
+    amplitudes = amplitudes.assign_coords({Coord.POL: ["par", "perp"]})
+    amplitudes = amplitudes.assign_attrs(long_name="scattering amplitude")
+    # polarization last, as in the output of differential_cross_section()
+    # (transpose is needed because `concat` puts its new dimension first)
+    return amplitudes.transpose(..., Coord.POL)
+
+
+def _angles(value, coord_name):
+    """Convert angles to a DataArray in radians.
+
+    A Quantity is converted with `Quantity.to_dataarray`; plain numbers are
+    taken to be in radians, and a DataArray is returned unchanged.
+    """
+    if isinstance(value, xr.DataArray):
+        return value
+    if not isinstance(value, Quantity):
+        value = Quantity(value, "rad")
+    return value.to_dataarray(coord_name)
 
 
 def _index(value, given_dims):
@@ -181,8 +315,9 @@ def _mxk(wavelength, radius, n_particle, n_matrix):
     Returns
     -------
     m, x : xarray.DataArray
-        Index ratio and size parameter, broadcast against each other, with a
-        ``layer`` dimension.
+        Index ratio and size parameter, broadcast against each other, with
+        the leading dimensions in the same order as in `pymie.mie` (radius
+        before wavelength) and a ``layer`` dimension.
     k : xarray.DataArray
         Wavenumber in the matrix, in inverse standard units of length.
 
@@ -216,7 +351,9 @@ def _mxk(wavelength, radius, n_particle, n_matrix):
     xr.align(wavelength, radius, n_particle, n_matrix, join="exact")
     with xr.set_options(keep_attrs=False):
         k = 2*np.pi*n_matrix/wavelength
-        x = k*radius
+        # radius first, so that the leading dimensions are ordered as in mie
+        # (sizes before wavelengths)
+        x = radius*k
         m = n_particle/n_matrix
     if Coord.LAYER not in m.dims:
         m = m.expand_dims(Coord.LAYER, axis=-1)
@@ -225,11 +362,5 @@ def _mxk(wavelength, radius, n_particle, n_matrix):
     # because apply_ufunc doesn't add leading axes that an input lacks, m would
     # be 1D for an index that doesn't vary; the functions in mie require m and
     # x to have at least 2 dimensions
-    m, x = xr.broadcast(m, x)
+    x, m = xr.broadcast(x, m)
     return m, x, k
-
-
-def _standard_order(ds):
-    """Put the wavelength and radius dimensions first, if present."""
-    return ds.transpose(Coord.WAVELEN, Coord.RADIUS, ...,
-                        missing_dims="ignore")
