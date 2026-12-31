@@ -173,11 +173,11 @@ References
    doi:10.1103/PhysRevE.90.062302
 """
 import numpy as np
-import pint
 from scipy.special import factorial
 
 from . import mie_specfuncs
 from .mie_specfuncs import DEFAULT_EPS1, DEFAULT_EPS2  # default tolerances
+from .quantity import ureg, Quantity
 
 # Polarization states of the incident light, for calc_ang_scat() and
 # integrate_intensity(). A polarization state is either UNPOLARIZED or a Jones
@@ -188,10 +188,6 @@ UNPOLARIZED = "unpolarized"
 X_POLARIZED = (1, 0)
 Y_POLARIZED = (0, 1)
 
-# Load either the default unit registry or the registry that has been set by
-# packages that use pymie
-ureg = pint.get_application_registry()
-Quantity = ureg.Quantity
 
 ##################
 # Public functions

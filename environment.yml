@@ -17,6 +17,7 @@ dependencies:
   - numpy
   - scipy
   - pandas
+  - xarray
   - pint
   - ipython
   - matplotlib

@@ -13,6 +13,7 @@ authors = [
 dependencies = [
     "numpy",
     "pint",
+    "xarray",
     "scipy",
     # pytest is needed for running unit tests
     "pytest",
