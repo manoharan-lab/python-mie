@@ -27,9 +27,10 @@ import pytest
 import xarray as xr
 from numpy.testing import assert_allclose, assert_equal
 
-from .. import Quantity, LENGTH_UNIT, Coord, Attr, mie, xmie, X_POLARIZED
+from .. import (Quantity, LENGTH_UNIT, Coord, Attr, mie, xmie, UNPOLARIZED,
+                X_POLARIZED)
 from .. import (cross_sections, efficiencies, differential_cross_section,
-                scattering_amplitudes)
+                scattering_amplitudes, integrated_cross_section)
 
 
 WAVELENGTH = Quantity(np.array([450.0, 550.0, 650.0]), "nm")
@@ -262,3 +263,89 @@ def test_angles_in_radians():
     diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
                                          N_MATRIX, thetas)
     assert_equal(diff_cs.values, diff_cs_q.values)
+
+
+def test_integrated_cross_section():
+    """Tests that integrated_cross_section() calls mie.integrate_intensity()
+    as specified and labels the output."""
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, THETA)
+    assert diff_cs.attrs[Attr.INCIDENT_POLARIZATION] == UNPOLARIZED
+    cs = integrated_cross_section(diff_cs)
+    assert cs.dims == (Coord.RADIUS, Coord.WAVELEN)
+    m, x, k = mie_inputs()
+    thetas = THETA.to("rad").magnitude
+    dscat = (mie.calc_ang_scat(m, x, thetas)
+             / np.abs(k[:, np.newaxis, np.newaxis])**2)
+    expected = mie.integrate_intensity(dscat, thetas, polarization=UNPOLARIZED)
+    assert_equal(cs.values, expected)
+    # without a distance, there is no kd to pass
+    assert Coord.KD not in diff_cs.coords
+    assert cs.attrs["units"] == f"{LENGTH_UNIT**2:~P}"
+    assert cs.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
+    assert "long_name" in cs.attrs
+
+    # the incident polarization attribute is kept when the differential cross
+    # section is multiplied by another array, so the product can be integrated
+    cosines = np.cos(diff_cs[Coord.THETA])
+    expected = mie.integrate_intensity(dscat*np.cos(thetas)[:, np.newaxis],
+                                       thetas, polarization=UNPOLARIZED)
+    assert_equal(integrated_cross_section(diff_cs*cosines).values, expected)
+
+    # range of azimuthal angles
+    cs = integrated_cross_section(diff_cs, phi_min=Quantity(30.0, "deg"),
+                                  phi_max=Quantity(90.0, "deg"))
+    expected = mie.integrate_intensity(dscat, thetas,
+                                       polarization=UNPOLARIZED,
+                                       phi_min=np.pi/6, phi_max=np.pi/2)
+    assert_equal(cs.values, expected)
+
+
+def test_integrated_cross_section_phi():
+    """Tests integration over a grid of theta and phi for polarized light."""
+    phis = np.linspace(0.0, 2*np.pi, 7)
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, THETA, phi=phis,
+                                         polarization=X_POLARIZED)
+    cs = integrated_cross_section(diff_cs)
+    m, x, k = mie_inputs()
+    thetas = THETA.to("rad").magnitude
+    dscat = (mie.calc_ang_scat(m, x, thetas, phis=phis,
+                               polarization=X_POLARIZED)
+             / np.abs(k[:, np.newaxis, np.newaxis, np.newaxis])**2)
+    expected = mie.integrate_intensity(dscat, thetas, phis=phis,
+                                       polarization=X_POLARIZED)
+    assert_equal(cs.values, expected)
+
+
+def test_integrated_cross_section_distance():
+    """Tests that the kd of the differential cross section is passed to
+    mie.integrate_intensity()."""
+    n_matrix = 1.33 + 0.001j
+    distance = Quantity(10.0, "um")
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         n_matrix, THETA, distance=distance)
+    cs = integrated_cross_section(diff_cs)
+    wavelength = WAVELENGTH.to(LENGTH_UNIT)
+    x = mie.x(wavelength, n_matrix, RADIUS.to(LENGTH_UNIT)[:, np.newaxis])
+    m = mie.m(N_PARTICLE.values[:, np.newaxis], n_matrix)
+    k = 2*np.pi*n_matrix/wavelength.magnitude
+    kd = k*distance.to(LENGTH_UNIT).magnitude
+    assert diff_cs[Coord.KD].dims == (Coord.WAVELEN,)
+    assert_equal(diff_cs[Coord.KD].values, kd)
+
+    thetas = THETA.to("rad").magnitude
+    dscat = (mie.calc_ang_scat(m, x, thetas, kd=kd)
+             / np.abs(k[:, np.newaxis, np.newaxis])**2)
+    expected = mie.integrate_intensity(dscat, thetas, kd=kd,
+                                       polarization=UNPOLARIZED)
+    assert_equal(cs.values, expected)
+
+
+def test_integrated_cross_section_no_polarization():
+    """A DataArray without the incident polarization attribute raises
+    ValueError."""
+    diff_cs = differential_cross_section(WAVELENGTH, RADIUS, N_PARTICLE,
+                                         N_MATRIX, THETA)
+    with pytest.raises(ValueError):
+        integrated_cross_section(diff_cs.drop_attrs())

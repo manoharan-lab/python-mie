@@ -47,12 +47,18 @@ class Coord():
     # the channels parallel and perpendicular to the scattering plane, and
     # "total" for their sum
     POL = "polarization"
+    # wavevector in the matrix times the distance from the center of the
+    # particle at which the scattered intensity is calculated
+    KD = "kd"
 
 
 class Attr():
     """Names of metadata (attributes) in `xarray` objects."""
 
     LENGTH_UNIT = "length unit"
+    # polarization state of the incident light (not to be confused with the
+    # polarization channels along the Coord.POL dimension)
+    INCIDENT_POLARIZATION = "incident polarization"
 
 
 # Polarization states of the incident light, for the scattering functions in

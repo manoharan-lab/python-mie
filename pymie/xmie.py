@@ -200,10 +200,9 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
     else:
         if not isinstance(distance, Quantity):
             distance = Quantity(distance, LENGTH_UNIT)
+        kd = k*distance.to_preferred().magnitude
         # kd must have the same leading axes as m and x
-        kd = (k*distance.to_preferred().magnitude).broadcast_like(
-            x.isel({Coord.LAYER: 0}, drop=True))
-        args.append(kd)
+        args.append(kd.broadcast_like(x.isel({Coord.LAYER: 0}, drop=True)))
     input_core_dims.append([])
     if phi is not None:
         phi = _angles(phi, Coord.PHIIDX)
@@ -220,11 +219,84 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
     diff_cs = diff_cs.assign_coords({Coord.POL: ["par", "perp"]})
     total = diff_cs.sum(Coord.POL).assign_coords({Coord.POL: "total"})
     diff_cs = xr.concat([diff_cs, total], dim=Coord.POL)
-    diff_cs = diff_cs.assign_attrs(long_name=("differential scattering "
-                                              "cross section"),
-                                   units=f"{LENGTH_UNIT**2:~P}/sr",
-                                   **{Attr.LENGTH_UNIT: LENGTH_UNIT})
+    # store the incident polarization and kd so that integrated_cross_section()
+    # can integrate the result correctly
+    if distance is not None:
+        kd = kd.assign_attrs(long_name=("wavevector in matrix times "
+                                        "distance"))
+        diff_cs = diff_cs.assign_coords({Coord.KD: kd})
+
+    attrs = {"long_name": "differential scattering cross section",
+             "units": f"{LENGTH_UNIT**2:~P}/sr",
+             Attr.LENGTH_UNIT: LENGTH_UNIT,
+             Attr.INCIDENT_POLARIZATION: polarization}
+    diff_cs = diff_cs.assign_attrs(attrs)
     return diff_cs
+
+
+def integrated_cross_section(diff_cs, phi_min=0.0, phi_max=2*np.pi):
+    """Integrate a differential scattering cross section over angles.
+
+    Parameters
+    ----------
+    diff_cs : xarray.DataArray
+        Differential scattering cross section, as returned by
+        `differential_cross_section`, or a quantity calculated from it, such
+        as the product of the differential cross section and the cosine of the
+        scattering angle. Must have the ``"incident polarization"`` attribute
+        and the ``"par"`` and ``"perp"`` channels.
+    phi_min : pint.Quantity [angle] or float, optional
+        Minimum azimuthal angle (default 0). Used only if `diff_cs` was not
+        calculated on a grid of theta and phi.
+    phi_max : pint.Quantity [angle] or float, optional
+        Maximum azimuthal angle (default 2 pi). Used only if `diff_cs` was not
+        calculated on a grid of theta and phi.
+
+    Returns
+    -------
+    xarray.DataArray
+        Cross section integrated over the angles of `diff_cs`, summed over
+        the ``"par"`` and ``"perp"`` channels, in standard units of area, as
+        calculated by `pymie.mie.integrate_intensity`. If `diff_cs` was
+        calculated at a distance in an absorbing matrix, the result is
+        normalized by the incident power (see
+        `pymie.mie.integrate_intensity`).
+
+    Raises
+    ------
+    ValueError
+        If `diff_cs` does not have the ``"incident polarization"`` attribute.
+    """
+    if Attr.INCIDENT_POLARIZATION not in diff_cs.attrs:
+        raise ValueError("diff_cs must have an \"incident polarization\" "
+                         "attribute, as in the output of "
+                         "differential_cross_section()")
+    angle_limits = []
+    for value in [phi_min, phi_max]:
+        if isinstance(value, Quantity):
+            value = value.to("rad").magnitude
+        angle_limits.append(value)
+    phi_min, phi_max = angle_limits
+
+    dscat = diff_cs.sel({Coord.POL: ["par", "perp"]})
+    args = [dscat, diff_cs[Coord.THETA]]
+    dscat_core_dims = [Coord.THETAIDX, Coord.POL]
+    kwargs = {"polarization": diff_cs.attrs[Attr.INCIDENT_POLARIZATION],
+              "phi_min": phi_min, "phi_max": phi_max}
+    if Coord.PHIIDX in diff_cs.dims:
+        dscat_core_dims = [Coord.THETAIDX, Coord.PHIIDX, Coord.POL]
+        kwargs["phis"] = diff_cs[Coord.PHI].to_numpy()
+    input_core_dims = [dscat_core_dims, [Coord.THETAIDX]]
+    if Coord.KD in diff_cs.coords:
+        args.append(diff_cs[Coord.KD])
+        input_core_dims.append([])
+    # keep_attrs=False stops the input's "incident polarization" and
+    # "long_name" attributes from being copied to the result
+    cs = xr.apply_ufunc(mie.integrate_intensity, *args, kwargs=kwargs,
+                        input_core_dims=input_core_dims, keep_attrs=False)
+    return cs.assign_attrs(long_name="integrated scattering cross section",
+                           units=f"{LENGTH_UNIT**2:~P}",
+                           **{Attr.LENGTH_UNIT: LENGTH_UNIT})
 
 
 def scattering_amplitudes(wavelength, radius, n_particle, n_matrix, theta):
