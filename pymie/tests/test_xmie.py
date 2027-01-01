@@ -1,4 +1,4 @@
-# Copyright 2026, Vinothan N. Manoharan
+# Copyright 2026-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -394,6 +394,9 @@ class TestAngular():
         assert cs.attrs["units"] == f"{LENGTH_UNIT**2:~P}"
         assert cs.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
         assert "long_name" in cs.attrs
+        assert cs.attrs[Attr.INCIDENT_POLARIZATION] == UNPOLARIZED
+        # the coordinates keep their labels
+        assert cs[Coord.RADIUS_USER].attrs == diff_cs[Coord.RADIUS_USER].attrs
 
         # the incident polarization attribute is kept when the differential
         # cross section is multiplied by another array, so the product can be

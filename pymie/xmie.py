@@ -1,4 +1,4 @@
-# Copyright 2026, Vinothan N. Manoharan
+# Copyright 2026-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -310,10 +310,11 @@ def integrated_cross_section(diff_cs, phi_min=0.0, phi_max=2*np.pi):
     if Coord.KD in diff_cs.coords:
         args.append(diff_cs[Coord.KD])
         input_core_dims.append([])
-    # keep_attrs=False stops the input's "incident polarization" and
-    # "long_name" attributes from being copied to the result
     cs = xr.apply_ufunc(mie.integrate_intensity, *args, kwargs=kwargs,
-                        input_core_dims=input_core_dims, keep_attrs=False)
+                        input_core_dims=input_core_dims)
+    # the result keeps the attributes of diff_cs, including the incident
+    # polarization, on which it depends (keep_attrs=False would also drop the
+    # attributes of the coordinates). We update the name and units.
     return cs.assign_attrs(long_name="integrated scattering cross section",
                            units=f"{LENGTH_UNIT**2:~P}",
                            **{Attr.LENGTH_UNIT: LENGTH_UNIT})
