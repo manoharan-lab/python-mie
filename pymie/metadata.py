@@ -1,4 +1,4 @@
-# Copyright 2025-2026, Vinothan N. Manoharan
+# Copyright 2025-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -31,6 +31,10 @@ class Coord():
     # coordinates with wavelengths and radii in the units given by the user
     WAVELEN_USER = "wavelength_user"
     RADIUS_USER = "radius_user"
+    # distance from the center of the particle at which the scattered
+    # intensity is calculated, in standard units and in user-supplied units
+    DISTANCE = "distance"
+    DISTANCE_USER = "distance_user"
     # layers of a multilayer sphere
     LAYER = "layer"
     # polar and azimuthal angles for scattering

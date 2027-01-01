@@ -189,11 +189,16 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
         Polarization state of the incident light: ``pymie.UNPOLARIZED`` (the
         default) or a Jones vector such as ``pymie.X_POLARIZED`` (see
         `pymie.mie.calc_ang_scat`).
-    distance : pint.Quantity [length], optional
-        Distance from the center of the particle. If given, the intensity is
-        attenuated by absorption in the matrix over this distance (see
-        `pymie.mie.calc_ang_scat`). If not given, the cross section is
-        normalized by the incident intensity at the center of the particle.
+    distance : pint.Quantity [length] or xarray.DataArray, optional
+        Distance or distances (one-dimensional) from the center of the
+        particle. If given, the intensity is attenuated by absorption in the
+        matrix over this distance (see `pymie.mie.calc_ang_scat`), and the
+        result has a ``distance`` dimension (of length 1 for a single
+        distance) with coordinates in standard units (``distance``) and in the
+        units given (``distance_user``). If a DataArray is given, it is assumed
+        to be in standard units. If distance is not given, the cross section is
+        normalized by the incident intensity at the center of the particle, and
+        the result has no ``distance`` dimension.
 
     Returns
     -------
@@ -212,11 +217,15 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
     if distance is None:
         args.append(None)
     else:
-        if not isinstance(distance, Quantity):
-            distance = Quantity(distance, LENGTH_UNIT)
-        kd = k*distance.to_preferred().magnitude
-        # kd must have the same leading axes as m and x
-        args.append(kd.broadcast_like(x.isel({Coord.LAYER: 0}, drop=True)))
+        if not isinstance(distance, xr.DataArray):
+            if not isinstance(distance, Quantity):
+                distance = Quantity(distance, LENGTH_UNIT)
+            distance = distance.to_dataarray(Coord.DISTANCE)
+        with xr.set_options(keep_attrs=False):
+            kd = k*distance
+        # apply_ufunc inserts axes of length 1 for the distance dimension in m
+        # and x, so that mie.calc_ang_scat() broadcasts them against kd
+        args.append(kd)
     input_core_dims.append([])
     if phi is not None:
         phi = _angles(phi, Coord.PHIIDX)

@@ -1,4 +1,4 @@
-# Copyright 2026, Vinothan N. Manoharan
+# Copyright 2026-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -83,6 +83,22 @@ def test_to_dataarray_wavelength():
 
     with pytest.raises(ValueError):
         Quantity(np.ones((2, 2)), "nm").to_dataarray(Coord.WAVELEN)
+
+
+def test_to_dataarray_distance():
+    """Test that distances are stored like wavelengths, along a distance
+    dimension."""
+    distance = Quantity(np.array([1.0, 10.0]), "mm")
+    da = distance.to_dataarray(Coord.DISTANCE)
+    assert da.dims == (Coord.DISTANCE,)
+    assert_allclose(da[Coord.DISTANCE].values, [1000.0, 10000.0])
+    assert da[Coord.DISTANCE].attrs["units"] == LENGTH_UNIT_STR
+    assert_equal(da[Coord.DISTANCE_USER].values, [1.0, 10.0])
+    assert da[Coord.DISTANCE_USER].attrs["units"] == "mm"
+    assert Coord.DISTANCE_USER not in da.indexes
+
+    with pytest.raises(ValueError):
+        Quantity(np.ones((2, 2)), "mm").to_dataarray(Coord.DISTANCE)
 
 
 def test_to_dataarray_radius():

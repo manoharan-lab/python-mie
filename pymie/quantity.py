@@ -1,4 +1,4 @@
-# Copyright 2025-2026, Vinothan N. Manoharan
+# Copyright 2025-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -72,10 +72,10 @@ class MyQuantity(pint.UnitRegistry.Quantity):
         Parameters
         ----------
         coord_name : str, optional
-            One of `Coord.WAVELEN`, `Coord.RADIUS`, `Coord.THETAIDX`, or
-            `Coord.PHIIDX`, which determines the dimensions and coordinates of
-            the DataArray (see Notes). If not given, the DataArray has no
-            coordinates.
+            One of `Coord.WAVELEN`, `Coord.RADIUS`, `Coord.DISTANCE`,
+            `Coord.THETAIDX`, or `Coord.PHIIDX`, which determines the
+            dimensions and coordinates of the DataArray (see Notes). If not
+            given, the DataArray has no coordinates.
 
         Returns
         -------
@@ -88,8 +88,8 @@ class MyQuantity(pint.UnitRegistry.Quantity):
         Raises
         ------
         ValueError
-            If a Quantity of wavelengths has more than one dimension, or a
-            Quantity of radii more than two.
+            If a Quantity of wavelengths or distances has more than one
+            dimension, or a Quantity of radii more than two.
 
         Notes
         -----
@@ -105,6 +105,10 @@ class MyQuantity(pint.UnitRegistry.Quantity):
         coordinate is then the outer radius. Radii have a second coordinate
         (`Coord.RADIUS_USER`) with the values in the units of the Quantity.
 
+        Distances (`Coord.DISTANCE`) are stored in the same way as wavelengths,
+        along a ``distance`` dimension, with a second coordinate
+        (`Coord.DISTANCE_USER`).
+
         Angles (`Coord.THETAIDX` or `Coord.PHIIDX`) are converted to radians
         and stored along a dimension with integer indexes, with the angles in
         radians (`Coord.THETA` or `Coord.PHI`) and in degrees
@@ -115,7 +119,7 @@ class MyQuantity(pint.UnitRegistry.Quantity):
         and stored without coordinates, along a dimension with the default
         name set by `xarray`.
         """
-        if coord_name in (Coord.WAVELEN, Coord.RADIUS):
+        if coord_name in (Coord.WAVELEN, Coord.RADIUS, Coord.DISTANCE):
             da = self._length_to_dataarray(coord_name)
         elif coord_name == Coord.THETAIDX:
             da = self._angle_to_dataarray(Coord.THETAIDX, Coord.THETA,
@@ -145,8 +149,9 @@ class MyQuantity(pint.UnitRegistry.Quantity):
         else:
             dims = (dim,)
             coord, coord_user = preferred, given
-        user = Coord.WAVELEN_USER if dim == Coord.WAVELEN else \
-            Coord.RADIUS_USER
+        user = {Coord.WAVELEN: Coord.WAVELEN_USER,
+                Coord.RADIUS: Coord.RADIUS_USER,
+                Coord.DISTANCE: Coord.DISTANCE_USER}[dim]
         da = xr.DataArray(preferred, dims=dims, coords={
             dim: (dim, coord, {"long_name": dim,
                                "units": f"{LENGTH_UNIT:~P}"}),

@@ -253,24 +253,38 @@ class TestAngular():
         assert_allclose(diff_cs[Coord.PHI_DEGREE].values, phi.magnitude)
 
     def test_differential_cross_section_distance(self):
-        """Tests that the distance is passed to mie.calc_ang_scat() as kd,
-        which attenuates the intensity in an absorbing matrix."""
+        """Tests that the distances are passed to mie.calc_ang_scat() as kd,
+        which attenuates the intensity in an absorbing matrix, and that they
+        form a distance dimension."""
         n_matrix = 1.33 + 0.001j
-        distance = Quantity(10.0, "um")
+        distance = Quantity(np.array([1.0, 10.0, 100.0]), "um")
         diff_cs = differential_cross_section(self.wavelength, self.radius,
                                              self.n_particle, n_matrix,
                                              self.theta, distance=distance)
+        assert diff_cs.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.DISTANCE,
+                                Coord.THETAIDX, Coord.POL)
+        assert_equal(diff_cs[Coord.DISTANCE_USER].values, distance.magnitude)
+        # axes of length 1 for distance in m and x, as apply_ufunc inserts
         wavelength = self.wavelength.to(LENGTH_UNIT)
         x = mie.x(wavelength, n_matrix,
                   self.radius.to(LENGTH_UNIT)[:, np.newaxis])
+        x = x[:, :, np.newaxis, :]
         m = mie.m(self.n_particle.values[:, np.newaxis], n_matrix)
+        m = m[:, np.newaxis, :]
         k = 2*np.pi*n_matrix/wavelength.magnitude
-        kd = k*distance.to(LENGTH_UNIT).magnitude
+        kd = k[:, np.newaxis]*distance.to(LENGTH_UNIT).magnitude
         expected = (mie.calc_ang_scat(m, x, self.theta.to("rad").magnitude,
                                       kd=kd)
-                    / np.abs(k[:, np.newaxis, np.newaxis])**2)
+                    / np.abs(k[:, np.newaxis, np.newaxis, np.newaxis])**2)
         assert_equal(diff_cs.sel({Coord.POL: ["par", "perp"]}).values,
                      expected)
+
+        # a single distance gives a distance dimension of length 1
+        diff_cs = differential_cross_section(self.wavelength, self.radius,
+                                             self.n_particle, n_matrix,
+                                             self.theta,
+                                             distance=Quantity(10.0, "um"))
+        assert diff_cs.sizes[Coord.DISTANCE] == 1
 
     def test_scattering_amplitudes(self):
         """Tests that scattering_amplitudes() calls
@@ -389,8 +403,9 @@ class TestAngular():
         expected = mie.integrate_intensity(dscat, thetas,
                                            polarization=UNPOLARIZED)
         assert_equal(cs.values, expected)
-        # without a distance, there is no kd to pass
+        # without a distance, there is no kd to pass and no distance coordinate
         assert Coord.KD not in diff_cs.coords
+        assert Coord.DISTANCE not in diff_cs.coords
         assert cs.attrs["units"] == f"{LENGTH_UNIT**2:~P}"
         assert cs.attrs[Attr.LENGTH_UNIT] == LENGTH_UNIT
         assert "long_name" in cs.attrs
@@ -439,23 +454,26 @@ class TestAngular():
         """Tests that the kd of the differential cross section is passed to
         mie.integrate_intensity()."""
         n_matrix = 1.33 + 0.001j
-        distance = Quantity(10.0, "um")
+        distance = Quantity(np.array([1.0, 10.0, 100.0]), "um")
         diff_cs = differential_cross_section(self.wavelength, self.radius,
                                              self.n_particle, n_matrix,
                                              self.theta, distance=distance)
         cs = integrated_cross_section(diff_cs)
+        assert cs.dims == (Coord.RADIUS, Coord.WAVELEN, Coord.DISTANCE)
         wavelength = self.wavelength.to(LENGTH_UNIT)
         x = mie.x(wavelength, n_matrix,
                   self.radius.to(LENGTH_UNIT)[:, np.newaxis])
+        x = x[:, :, np.newaxis, :]
         m = mie.m(self.n_particle.values[:, np.newaxis], n_matrix)
+        m = m[:, np.newaxis, :]
         k = 2*np.pi*n_matrix/wavelength.magnitude
-        kd = k*distance.to(LENGTH_UNIT).magnitude
-        assert diff_cs[Coord.KD].dims == (Coord.WAVELEN,)
+        kd = k[:, np.newaxis]*distance.to(LENGTH_UNIT).magnitude
+        assert diff_cs[Coord.KD].dims == (Coord.WAVELEN, Coord.DISTANCE)
         assert_equal(diff_cs[Coord.KD].values, kd)
 
         thetas = self.theta.to("rad").magnitude
         dscat = (mie.calc_ang_scat(m, x, thetas, kd=kd)
-                 / np.abs(k[:, np.newaxis, np.newaxis])**2)
+                 / np.abs(k[:, np.newaxis, np.newaxis, np.newaxis])**2)
         expected = mie.integrate_intensity(dscat, thetas, kd=kd,
                                            polarization=UNPOLARIZED)
         assert_equal(cs.values, expected)
