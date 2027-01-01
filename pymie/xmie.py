@@ -472,7 +472,9 @@ def _mxk(wavelength, radius, n_particle, n_matrix):
     # match, so we require the inputs to line up exactly
     xr.align(wavelength, radius, n_particle, n_matrix, join="exact")
     with xr.set_options(keep_attrs=False):
-        k = 2*np.pi*n_matrix/wavelength
+        # wavelength first, so that the dimensions of a matrix index that
+        # varies along a new dimension come after wavelength
+        k = (2*np.pi*n_matrix/wavelength).transpose(*wavelength.dims, ...)
         # radius first, so that the leading dimensions are ordered as in mie
         # (sizes before wavelengths)
         x = radius*k

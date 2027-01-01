@@ -183,6 +183,11 @@ class TestCrossSections():
         assert qs["qext"].dims == (Coord.RADIUS, Coord.WAVELEN, "n_particle")
         assert_equal(qs["n_particle"].values, n_particle.values)
 
+        # the same for the matrix index
+        n_matrix = xr.DataArray(np.linspace(1.0, 1.5, 5), dims="n_matrix")
+        qs = efficiencies(Quantity(633.0, "nm"), self.radius, 1.59, n_matrix)
+        assert qs["qext"].dims == (Coord.RADIUS, Coord.WAVELEN, "n_matrix")
+
     def test_layered_particles(self):
         """Cross sections of layered particles should be labeled by the outer
         radius."""
