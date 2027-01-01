@@ -66,6 +66,18 @@ class TestInputs():
                               Quantity(0.1, LENGTH_UNIT), 1.59, 1.33)
         assert_equal(x.values, x_q.values)
 
+    def test_radius_as_dataarray(self):
+        # a DataArray radius is taken to be in standard units, and without a
+        # layer dimension it is the radius of a homogeneous sphere
+        radius = xr.DataArray(self.radius.to(LENGTH_UNIT).magnitude,
+                              dims="size_index")
+        _, x, _ = xmie._mxk(self.wavelength, radius, self.n_particle,
+                            self.n_matrix)
+        assert x.dims == ("size_index", Coord.WAVELEN, Coord.LAYER)
+        _, x_q, _ = xmie._mxk(self.wavelength, self.radius, self.n_particle,
+                              self.n_matrix)
+        assert_equal(x.values, x_q.values)
+
     def test_layers(self):
         # trailing axis of radius specified as 2D array should become layer
         # dimension in DataArray

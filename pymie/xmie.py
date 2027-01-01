@@ -44,7 +44,10 @@ and a coordinate with the values as given by the user (``wavelength_user``,
 
 A radius with two dimensions is interpreted as (sizes, layers), following the
 convention in `pymie.mie`. Layers are along the ``layer`` dimension, and the
-``radius`` coordinate is the outer radius.
+``radius`` coordinate is the outer radius. A radius can also be given as a
+DataArray in standard units, with any dimensions, such as one that indexes the
+sizes in a distribution. If it has no ``layer`` dimension, it is the radius of
+a homogeneous sphere.
 
 Angles are specified as `pint` Quantities (in degrees or radians), as plain
 numbers in radians, or as DataArrays in radians. One-dimensional arrays of
@@ -91,10 +94,12 @@ def cross_sections(wavelength, radius, n_particle, n_matrix):
     ----------
     wavelength : pint.Quantity [length]
         Wavelength or wavelengths in vacuum, scalar or one-dimensional.
-    radius : pint.Quantity [length]
+    radius : pint.Quantity [length] or xarray.DataArray
         Radius of the particle, or radii of several particles
         (one-dimensional). For layered particles, the outer radius of each
-        layer, with shape (num_sizes, num_layers).
+        layer, with shape (num_sizes, num_layers). A DataArray is taken to be
+        in standard units; without a ``layer`` dimension, it is the radius of
+        a homogeneous sphere.
     n_particle : complex or xarray.DataArray
         Refractive index of the particle. For a layered particle, a DataArray
         with a ``layer`` dimension.
@@ -131,10 +136,12 @@ def efficiencies(wavelength, radius, n_particle, n_matrix):
     ----------
     wavelength : pint.Quantity [length]
         Wavelength or wavelengths in vacuum, scalar or one-dimensional.
-    radius : pint.Quantity [length]
+    radius : pint.Quantity [length] or xarray.DataArray
         Radius of the particle, or radii of several particles
         (one-dimensional). For layered particles, the outer radius of each
-        layer, with shape (num_sizes, num_layers).
+        layer, with shape (num_sizes, num_layers). A DataArray is taken to be
+        in standard units; without a ``layer`` dimension, it is the radius of
+        a homogeneous sphere.
     n_particle : complex or xarray.DataArray
         Refractive index of the particle. For a layered particle, a DataArray
         with a ``layer`` dimension.
@@ -168,10 +175,12 @@ def differential_cross_section(wavelength, radius, n_particle, n_matrix,
     ----------
     wavelength : pint.Quantity [length]
         Wavelength or wavelengths in vacuum, scalar or one-dimensional.
-    radius : pint.Quantity [length]
+    radius : pint.Quantity [length] or xarray.DataArray
         Radius of the particle, or radii of several particles
         (one-dimensional). For layered particles, the outer radius of each
-        layer, with shape (num_sizes, num_layers).
+        layer, with shape (num_sizes, num_layers). A DataArray is taken to be
+        in standard units; without a ``layer`` dimension, it is the radius of
+        a homogeneous sphere.
     n_particle : complex or xarray.DataArray
         Refractive index of the particle. For a layered particle, a DataArray
         with a ``layer`` dimension.
@@ -336,10 +345,12 @@ def scattering_amplitudes(wavelength, radius, n_particle, n_matrix, theta):
     ----------
     wavelength : pint.Quantity [length]
         Wavelength or wavelengths in vacuum, scalar or one-dimensional.
-    radius : pint.Quantity [length]
+    radius : pint.Quantity [length] or xarray.DataArray
         Radius of the particle, or radii of several particles
         (one-dimensional). For layered particles, the outer radius of each
-        layer, with shape (num_sizes, num_layers).
+        layer, with shape (num_sizes, num_layers). A DataArray is taken to be
+        in standard units; without a ``layer`` dimension, it is the radius of
+        a homogeneous sphere.
     n_particle : complex or xarray.DataArray
         Refractive index of the particle. For a layered particle, a DataArray
         with a ``layer`` dimension.
