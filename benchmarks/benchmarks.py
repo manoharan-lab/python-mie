@@ -1,4 +1,4 @@
-# Copyright 2026, Vinothan N. Manoharan
+# Copyright 2026-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -20,7 +20,8 @@ Parts of this module were written with assistance from Claude Opus 5.5.
 """
 import numpy as np
 
-from pymie import mie, mie_specfuncs
+import pymie
+from pymie import Quantity, mie, mie_specfuncs
 
 
 class SpecialFunctions:
@@ -179,3 +180,41 @@ class HologramCalculations:
     def time_pis_and_taus(self, x, fraction):
         mie._pis_and_taus(self.nstop, self.thetas)
 
+
+class XmieCalculations:
+    """Benchmarks for the xarray interface in `pymie.xmie`, for the same
+    particles and angles as in `VectorizedMieCalculations`, so that the two
+    can be compared to see the overhead of the interface.
+
+    """
+    params = [1, 10, 100, 1000]
+    param_names = ["n_sizes"]
+
+    def setup(self, n_sizes):
+        # PS spheres with absorption in water at 500 nm, with size parameters
+        # from 7 to 13, as in VectorizedMieCalculations
+        self.wavelength = Quantity(500.0, "nm")
+        k = 2*np.pi*1.33/self.wavelength
+        self.radius = (np.linspace(7.0, 13.0, n_sizes)/k).to("nm")
+        self.n_particle = 1.59 + 1.33e-3j
+        self.n_matrix = 1.33
+        self.theta = Quantity(np.linspace(0, np.pi, 100), "rad")
+        self.diff_cs = pymie.differential_cross_section(
+            self.wavelength, self.radius, self.n_particle, self.n_matrix,
+            self.theta)
+
+    def time_cross_sections(self, n_sizes):
+        pymie.cross_sections(self.wavelength, self.radius, self.n_particle,
+                             self.n_matrix)
+
+    def time_differential_cross_section(self, n_sizes):
+        pymie.differential_cross_section(self.wavelength, self.radius,
+                                         self.n_particle, self.n_matrix,
+                                         self.theta)
+
+    def time_scattering_amplitudes(self, n_sizes):
+        pymie.scattering_amplitudes(self.wavelength, self.radius,
+                                    self.n_particle, self.n_matrix, self.theta)
+
+    def time_integrated_cross_section(self, n_sizes):
+        pymie.integrated_cross_section(self.diff_cs)

@@ -126,6 +126,7 @@
       "numpy": [""],
       "scipy": [""],
       "pint": [""],
+      "xarray": [""],
       "miepython": [""],
       "numba": [""]
     }
