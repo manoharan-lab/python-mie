@@ -1,4 +1,4 @@
-# Copyright 2008-2026, Vinothan N. Manoharan and Jerome Fung
+# Copyright 2008-2027, Vinothan N. Manoharan and Jerome Fung
 #
 # This file is part of the pymie Python package.
 #
@@ -195,8 +195,9 @@ def riccati_psi_xi(x, nstop):
 
     # recover psi_n for n = 0, ..., nstop from the Wronskian-based relation.
     # Where xi_{n+1} is not finite, |psi_n| is below about 1e-308 (see
-    # docstring), so we set it to zero.
-    with np.errstate(invalid="ignore"):
+    # docstring), so we set it to zero. The division there can be invalid or,
+    # for complex x, overflow, so we ignore both.
+    with np.errstate(over="ignore", invalid="ignore"):
         psi_down = -1j / (xi[..., 1:] - r[..., 1:] * xi[..., :-1])
     psi_down = np.where(np.isfinite(xi[..., 1:]), psi_down, 0)
     if not np.iscomplexobj(x):

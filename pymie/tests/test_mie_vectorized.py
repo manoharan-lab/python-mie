@@ -1,4 +1,4 @@
-# Copyright 2025-2026, Vinothan N. Manoharan
+# Copyright 2025-2027, Vinothan N. Manoharan
 #
 # This file is part of the pymie Python package.
 #
@@ -932,3 +932,14 @@ def test_riccati_psi_xi_high_orders():
     # where xi_n is well within the floating-point range, psi_n should be
     # nonzero
     assert np.all(psi[0][np.abs(xi[0]) < 1e290] != 0)
+
+    # the same for complex x, as in an absorbing matrix, where the division
+    # that recovers psi_n can overflow at the orders where xi_n is not finite.
+    # pytest turns the overflow warning into an error, so this also tests
+    # that no warning is raised
+    x = np.array([0.35 + 0.01j, 120.0 + 0.01j])
+    psi, xi = mie_specfuncs.riccati_psi_xi(x, mie._nstop(np.abs(x).max()))
+    overflow = ~np.isfinite(xi[0])
+    assert np.any(overflow)
+    assert_equal(psi[0][overflow], 0)
+    assert np.all(np.isfinite(psi))
